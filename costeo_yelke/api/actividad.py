@@ -189,7 +189,7 @@ def agregar_comentario(doctype: str, name: str, texto: str) -> dict:
     doc = frappe.get_doc(doctype, name)
     doc.add_comment("Comment", frappe.utils.escape_html(texto).replace("\n", "<br>"))
 
-    nivel = nivel_aprobacion(doctype)
+    nivel = nivel_aprobacion(doctype, name)
     estado = doc.get("estado_aprobacion_yelke")
     if nivel and doc.docstatus == 0 and estado in (*EN_APROBACION, DEVUELTO):
         autor = _autor(doc)

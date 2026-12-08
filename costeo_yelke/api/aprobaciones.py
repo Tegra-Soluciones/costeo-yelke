@@ -65,11 +65,13 @@ def _etiqueta(doctype, sub=False):
     return {
         "Costeo": _("Costeo"), "Quotation": _("Cotización"), "Sales Order": _("Orden de venta"),
         "Purchase Invoice": _("Factura de compra"),
+        "Delivery Note": _("Remisión interna"), "Purchase Receipt": _("Recibo interno"),
+        "Sales Invoice": _("Factura de venta interna"),
     }.get(doctype, _(doctype))
 
 
-def _exigir_aprobable(doctype):
-    nivel = nivel_aprobacion(doctype)
+def _exigir_aprobable(doctype, name=None):
+    nivel = nivel_aprobacion(doctype, name)
     if not nivel:
         frappe.throw(_("{0} no pasa por aprobación.").format(_(doctype)))
     return nivel
@@ -130,6 +132,9 @@ def _costeo_de_factura(name):
                 return frappe.db.get_value("Sales Order", so, "costeo") if so else None
         if pr:
             po = frappe.db.get_value("Purchase Receipt Item", {"parent": pr, "purchase_order": ["is", "set"]}, "purchase_order")
+    if not po and frappe.db.has_column("Purchase Invoice", "costeo_origen"):
+        # Factura de compra interna (compra con otra razón social).
+        return frappe.db.get_value("Purchase Invoice", name, "costeo_origen")
     return frappe.db.get_value("Purchase Order", po, "costeo") if po and frappe.db.has_column("Purchase Order", "costeo") else None
 
 
@@ -160,6 +165,12 @@ def _ruta_doc(doctype, name):
                               paso="talleres" if po.get("is_subcontracted") else "materia")
             else:
                 params.update(step="5", vista="preparacion")
+    if doctype in ("Delivery Note", "Purchase Receipt", "Sales Invoice") and frappe.db.has_column(doctype, "costeo_origen"):
+        # Internos entre compañías: al lote, en la materia prima de su proveedor.
+        o = frappe.db.get_value(doctype, name, ["costeo_origen", "lote_origen"], as_dict=True) or {}
+        if o.get("costeo_origen"):
+            ruta = f"/costeo-yelke/costeo/{quote(o.costeo_origen)}"
+            params.update(step="5", vista="lote", lote=o.get("lote_origen") or "", paso="materia")
     if doctype == "Purchase Invoice":
         costeo = _costeo_de_factura(name)
         if costeo:
@@ -324,7 +335,7 @@ def nace_en_borrador(doc, method=None):
     """before_insert: todo documento nuevo empieza en Borrador, venga de donde venga.
     `no_copy` no alcanza: frappe.copy_doc lo ignora por omisión, y así se crean, por
     ejemplo, las revisiones del costeo (costeo_api.crear_revision_costeo)."""
-    if not nivel_aprobacion(doc.doctype):
+    if not nivel_aprobacion(doc.doctype, doc):
         return
     for campo in _CAMPOS_APROBACION:
         if doc.meta.has_field(campo):
@@ -338,7 +349,7 @@ def candado_aprobacion(doc, method=None):
 
     `flags.aprobacion_yelke_sistema` es la salida para un flujo automático que deba
     validar por código a propósito; hoy ninguno la usa."""
-    if not nivel_aprobacion(doc.doctype) or doc.flags.get("aprobacion_yelke_sistema"):
+    if not nivel_aprobacion(doc.doctype, doc) or doc.flags.get("aprobacion_yelke_sistema"):
         return
     if frappe.flags.in_patch or frappe.flags.in_install or frappe.flags.in_migrate:
         return
@@ -356,7 +367,7 @@ def al_validar(doc, method=None):
     """on_submit: queda Aprobado. Si venía de la bandeja, se registra y se le avisa a
     quien lo envió; si se validó directo (lo hizo quien ya puede aprobar), solo se
     marca, para que la bandeja nunca muestre algo ya validado."""
-    if not nivel_aprobacion(doc.doctype):
+    if not nivel_aprobacion(doc.doctype, doc):
         return
     previo = _estado(doc)
     doc.db_set({
@@ -397,7 +408,7 @@ def al_guardar(doc, method=None):
     NO se bloquea -- bloquearlo rompería los guardados automáticos --, pero se marca
     'cambió después de enviarse' y, en la OC (esquema doble), se borra la revisión
     para que el revisor la vuelva a ver."""
-    nivel = nivel_aprobacion(doc.doctype)
+    nivel = nivel_aprobacion(doc.doctype, doc)
     if not nivel or doc.docstatus != 0 or _estado(doc) not in EN_APROBACION:
         return
     antes = doc.get_doc_before_save()
@@ -440,7 +451,7 @@ def al_revisar(doctype, name):
     """Lo llaman las dos puertas que marcan la revisión de la OC
     (costeo_api.marcar_revisado_documento y purchase_order_api.marcar_revisada_purchase_order)
     después de guardarla."""
-    if nivel_aprobacion(doctype) != "doble":
+    if nivel_aprobacion(doctype, name) != "doble":
         return
     doc = frappe.get_doc(doctype, name)
     if _estado(doc) == APROBADO:
@@ -486,7 +497,7 @@ def enviar_a_aprobacion(doctype: str, name: str, comentario: str = None) -> dict
     from costeo_yelke.api.costeo_api import _vistas_de_documento
     from costeo_yelke.roles import requiere_vista
 
-    nivel = _exigir_aprobable(doctype)
+    nivel = _exigir_aprobable(doctype, name)
     requiere_vista(*_vistas_de_documento(doctype, name))
     doc = frappe.get_doc(doctype, name)
     if doc.docstatus != 0:
@@ -538,7 +549,7 @@ def marcar_revisado(doctype: str, name: str, comentario: str = None) -> dict:
     revisión son los de siempre (costeo_api._marcar_revisado), sin la vista de Producción."""
     from costeo_yelke.api.costeo_api import _marcar_revisado
 
-    if _exigir_aprobable(doctype) != "doble":
+    if _exigir_aprobable(doctype, name) != "doble":
         frappe.throw(_("Este documento no lleva revisión previa."))
     if (comentario or "").strip():
         frappe.get_doc(doctype, name).add_comment("Comment", frappe.utils.escape_html(comentario.strip()))
@@ -571,7 +582,7 @@ def _validar_como_aprobador(doctype, name):
 @frappe.whitelist()
 def aprobar(doctype: str, name: str, comentario: str = None) -> dict:
     """Valida el documento. El estado, el rastro y el aviso al autor los pone al_validar."""
-    _exigir_aprobable(doctype)
+    _exigir_aprobable(doctype, name)
     if not puede_aprobar_documentos():
         frappe.throw(_("No tienes permiso para aprobar."), frappe.PermissionError)
     if frappe.db.get_value(doctype, name, "docstatus") != 0:
@@ -586,7 +597,7 @@ def aprobar(doctype: str, name: str, comentario: str = None) -> dict:
 def regresar(doctype: str, name: str, motivo: str) -> dict:
     """Pendiente/Revisado -> Devuelto, con el motivo OBLIGATORIO. El documento sigue en
     borrador para que su autor lo corrija; a él le llega el aviso con el motivo."""
-    nivel = _exigir_aprobable(doctype)
+    nivel = _exigir_aprobable(doctype, name)
     motivo = (motivo or "").strip()
     if len(motivo) < 5:
         frappe.throw(_("Escribe qué hay que corregir."))
@@ -623,7 +634,7 @@ def regresar(doctype: str, name: str, motivo: str) -> dict:
 @frappe.whitelist()
 def estado_aprobacion(doctype: str, name: str) -> dict:
     """Estado y botones posibles de un documento, para la franja y la barra del SPA."""
-    nivel = nivel_aprobacion(doctype)
+    nivel = nivel_aprobacion(doctype, name)
     if not nivel:
         return {"aplica": False}
     campos = ["docstatus", "owner", "estado_aprobacion_yelke", "enviado_aprobacion_por",
@@ -713,6 +724,13 @@ _CAMPOS_POR_DOCTYPE = {
                        "schedule_date", "revisado_por_yelke", "revisado_en_yelke"],
     "Purchase Invoice": ["company", "supplier", "supplier_name", "grand_total", "currency", "bill_no", "posting_date",
                          "factura_pdf"],
+    # Internos entre compañías (api/compra_intercompania.py).
+    "Delivery Note": ["company", "customer", "customer_name", "grand_total", "currency", "costeo_origen", "lote_origen",
+                      "oc_origen"],
+    "Purchase Receipt": ["company", "supplier", "supplier_name", "grand_total", "currency", "costeo_origen",
+                         "lote_origen", "oc_origen"],
+    "Sales Invoice": ["company", "customer", "customer_name", "grand_total", "currency", "costeo_origen", "lote_origen",
+                      "oc_origen", "factura_pdf"],
 }
 
 
@@ -763,7 +781,7 @@ def _tarjetas(doctype, filas):
             e["prendas"] += cint(r.qty)
             if flt(r.margin_pct):
                 e["margenes"].append(flt(r.margin_pct))
-    elif doctype in ("Purchase Order", "Purchase Invoice"):
+    elif doctype in ("Purchase Order", "Purchase Invoice", "Delivery Note", "Purchase Receipt", "Sales Invoice"):
         extra = _primeros_renglones(f"{doctype} Item", nombres)
 
     ahora = now_datetime()
@@ -814,6 +832,16 @@ def _tarjetas(doctype, filas):
             # (contabilidad.validar_archivos_factura tampoco lo exige al validar).
             sin_sat = frappe.db.get_value("Supplier", f.supplier, "sin_alta_sat") if f.get("supplier") else 0
             if "factura_pdf" in f and not (f.factura_pdf or "").strip() and not sin_sat:
+                t["bloqueo"] = _("Falta el PDF de la factura")
+        elif doctype in ("Delivery Note", "Purchase Receipt", "Sales Invoice"):
+            # Internos entre compañías: «SUS INDUSTRIAL → YELKE TEXTILES».
+            otra = f.get("customer_name") or f.get("customer") or f.get("supplier_name") or f.get("supplier")
+            de, a = (f.get("company"), otra) if doctype != "Purchase Receipt" else (otra, f.get("company"))
+            t.update(tipo={"Delivery Note": "rem-int", "Purchase Receipt": "rec-int", "Sales Invoice": "fv-int"}[doctype],
+                     titulo=f"{de} → {a}", monto=f.grand_total,
+                     sub=extra.get(f.name, "") + (f" · {f.lote_origen}" if f.get("lote_origen") else ""),
+                     contexto=f.get("costeo_origen"))
+            if doctype == "Sales Invoice" and "factura_pdf" in f and not (f.factura_pdf or "").strip():
                 t["bloqueo"] = _("Falta el PDF de la factura")
         t["etiqueta"] = _etiqueta(doctype, f.get("is_subcontracted"))
         salida.append(t)

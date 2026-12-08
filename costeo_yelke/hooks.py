@@ -195,6 +195,12 @@ after_install = "costeo_yelke.install.after_install"
 # 	"ToDo": "custom_app.overrides.CustomToDo"
 # }
 
+# OC comprada con otra razón social: conserva su liga con la solicitud de material
+# del proyecto (overrides/purchase_order_compania.py).
+override_doctype_class = {
+	"Purchase Order": "costeo_yelke.overrides.purchase_order_compania.PurchaseOrderYelke",
+}
+
 # Document Events
 # ---------------
 # Hook on document methods and events
@@ -552,3 +558,17 @@ for _dt, _evento, _fn in (("Supplier", "before_validate", "cuentas_por_moneda"),
 # Avisos al celular de Dirección (PWA, api/pwa.py): cada aviso nuevo de alguien que los
 # activó sale también como notificación del teléfono.
 doc_events.setdefault("Notification Log", {})["after_insert"] = "costeo_yelke.api.pwa.al_crear_aviso"
+
+# Compra con otra razón social (api/compra_intercompania.py): los documentos internos
+# no trasladan flete, y la cadena OC → recibo → remisión interna → recibo interno →
+# facturas se cancela en orden inverso. Se SUMAN a lo de arriba.
+for _dt, _evento, _fn in (("Delivery Note", "validate", "sin_flete_interno"),
+                          ("Purchase Receipt", "validate", "sin_flete_interno"),
+                          ("Sales Invoice", "validate", "sin_flete_interno"),
+                          ("Purchase Invoice", "validate", "sin_flete_interno"),
+                          ("Purchase Order", "before_cancel", "candado_cadena_interna"),
+                          ("Delivery Note", "before_cancel", "candado_cadena_interna"),
+                          ("Purchase Receipt", "before_cancel", "candado_cadena_interna")):
+	_actual = doc_events.setdefault(_dt, {}).get(_evento)
+	_lista = [] if not _actual else ([_actual] if isinstance(_actual, str) else list(_actual))
+	doc_events[_dt][_evento] = [*_lista, f"costeo_yelke.api.compra_intercompania.{_fn}"]

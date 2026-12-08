@@ -200,7 +200,7 @@ const TABS = [
   { k: "resumen", l: "Indicadores", icono: ICONOS.resumen },
 ];
 const FILTROS = [["todos", "Todos"], ["compras", "Compras"], ["ventas", "Ventas"], ["costeo", "Costeos y precios"]];
-const GRUPO = { "oc-mp": "compras", "oc-maq": "compras", fc: "compras", cot: "ventas", ov: "ventas", costeo: "costeo", precio: "costeo" };
+const GRUPO = { "oc-mp": "compras", "oc-maq": "compras", fc: "compras", "rem-int": "compras", "rec-int": "compras", "fv-int": "compras", cot: "ventas", ov: "ventas", costeo: "costeo", precio: "costeo" };
 
 // ── Celular o escritorio ──────────────────────────────────────────────────────
 const mq = window.matchMedia("(max-width: 1023px)");

@@ -1898,6 +1898,13 @@ def _vistas_de_documento(doctype, name=None):
         # toca quien lleva los talleres; la de materia prima es de quien compra.
         sub = frappe.db.get_value("Purchase Order", name, "is_subcontracted") if name else None
         return ("preparacion", "talleres") if sub else ("materia",)
+    if doctype in ("Delivery Note", "Sales Invoice") and name:
+        # Remisión / factura de venta INTERNA entre compañías (compra con otra razón
+        # social): es de quien compra / recibe y de Facturas, no de Entrega/Facturar.
+        from costeo_yelke.api.compra_intercompania import es_documento_interno
+
+        if es_documento_interno(doctype, name):
+            return ("materia", "envios") if doctype == "Delivery Note" else ("facturas",)
     if doctype == "Stock Entry":
         # Solo el envío de material a un taller es de Producción. Cualquier otro
         # movimiento de almacén sigue sin gating por vista, como hasta ahora.
@@ -3299,6 +3306,12 @@ def _costo_real_de_oc(po_doc):
     Antes se usaba (2) y, si no había recepciones, (3) la OC COMPLETA. Eso contaba como
     costo real trabajo que el taller no había hecho, y además el total podía BAJAR al
     empezar a recibir, porque cambiaba de base a media marcha."""
+    from costeo_yelke.api.compra_intercompania import costo_interno_de_oc, es_compra_otra_compania
+
+    if es_compra_otra_compania(po_doc):
+        # Comprada con otra razón social: al proyecto le cuesta lo que le paga a esa
+        # compañía (venta interna al costo, sin flete), no lo que ella pagó.
+        return costo_interno_de_oc(po_doc)
     facturado = _facturado_de_oc(po_doc)
     if facturado is not None:
         return facturado, "factura"
@@ -3315,6 +3328,10 @@ def _por_facturar_de_oc(po_doc):
     """Cuánto de esta OC falta por facturar: lo contratado menos lo ya facturado. Es lo
     que impide dar el reporte por cerrado -- sin esto podía salir "completo" con las
     facturas del proveedor sin capturar, y el costo real quedaba corto."""
+    from costeo_yelke.api.compra_intercompania import es_compra_otra_compania, por_facturar_interno_de_oc
+
+    if es_compra_otra_compania(po_doc):
+        return por_facturar_interno_de_oc(po_doc)
     facturado = _facturado_de_oc(po_doc)
     if facturado is None:
         return flt(sum(flt(it.amount) for it in po_doc.items))
@@ -3330,6 +3347,10 @@ def _flete_materiales_de_oc(po_doc):
 
     Tomar factura Y recibo a la vez lo duplicaría: la factura nace del recibo y arrastra
     su renglón de flete."""
+    from costeo_yelke.api.compra_intercompania import es_compra_otra_compania
+
+    if es_compra_otra_compania(po_doc):
+        return 0.0  # el flete se queda en la compañía que compró: no es del proyecto
     pinvs = _pinvs_validadas_de_oc(po_doc.name)
     if pinvs:
         return sum(_get_shipping_row_amount(frappe.get_doc("Purchase Invoice", n)) for n in pinvs)
@@ -3833,7 +3854,14 @@ def get_facturas_compra(costeo: str, sales_order: str = None) -> dict:
             order_by="creation desc")
         for f in fletes:
             f["lote_ref"] = _lote_de_documento(f.flete_origen_doctype, f.flete_origen) if f.flete_origen else ""
-    return {"materiales": materiales, "maquila": maquila, "fletes": fletes}
+    # Compras con otra razón social: la venta interna y la compra interna de cada
+    # remisión / recibo interno (api/compra_intercompania.py).
+    from costeo_yelke.api.compra_intercompania import facturas_internas_de_costeo
+
+    internas = facturas_internas_de_costeo(costeo)
+    if pos_alcance is not None:
+        internas = [f for f in internas if f["purchase_order"] in set(pos_alcance)]
+    return {"materiales": materiales, "maquila": maquila, "fletes": fletes, "internas": internas}
 
 
 def _pinvs_de_oc(po):
@@ -3931,6 +3959,14 @@ def crear_factura_compra(source_doctype: str, source_name: str) -> dict:
     (materiales) o una OC de subcontratación (maquila)."""
     requiere_vista("facturas")
     field = "purchase_receipt" if source_doctype == "Purchase Receipt" else "purchase_order"
+
+    # Recibo INTERNO (compra con otra razón social): su factura es la compra interna,
+    # ligada a la factura de venta interna (api/compra_intercompania.py).
+    if source_doctype == "Purchase Receipt" and frappe.db.has_column("Purchase Receipt", "oc_origen") \
+            and frappe.db.get_value("Purchase Receipt", source_name, "oc_origen"):
+        from costeo_yelke.api.compra_intercompania import crear_factura_compra_interna
+
+        return crear_factura_compra_interna(source_name)
 
     # Maquila: se factura lo RECIBIDO, encadenando sus recepciones de servicio aún no
     # facturadas en una sola factura (mapeo nativo recepción -> factura). Una OC sin
@@ -7157,15 +7193,25 @@ def posicion_material_costeo(costeo: str) -> dict:
                                 fields=["item_code", "stock_qty", "qty"]):
             _fila(r.item_code)["recibido"] += flt(r.stock_qty) or flt(r.qty)
 
+    from costeo_yelke.api.compra_intercompania import es_compra_otra_compania, recibido_interno_por_item
+
     for po in pos_mat:
         if frappe.db.get_value("Purchase Order", po, "docstatus") != 1:
             continue
+        # Comprada con otra razón social: el material es del proyecto hasta su recibo
+        # INTERNO; mientras, todo lo pedido sigue «en tránsito» (aunque la otra
+        # compañía ya lo haya recibido). Se reparte por material en orden de renglón.
+        interno = dict(recibido_interno_por_item(po)) if es_compra_otra_compania(po) else None
         for r in frappe.get_all("Purchase Order Item", filters={"parent": po},
                                 fields=["item_code", "stock_qty", "qty", "received_qty",
-                                        "conversion_factor"]):
+                                        "conversion_factor"], order_by="idx asc"):
             cf = flt(r.conversion_factor) or 1.0
             pedido = flt(r.stock_qty) or flt(r.qty) * cf
-            recibido = flt(r.received_qty) * cf
+            if interno is not None:
+                recibido = min(pedido, interno.get(r.item_code, 0.0))
+                interno[r.item_code] = interno.get(r.item_code, 0.0) - recibido
+            else:
+                recibido = flt(r.received_qty) * cf
             pend = pedido - recibido
             if pend > 0.0001:
                 _fila(r.item_code)["en_transito"] += pend
@@ -7499,11 +7545,18 @@ def crear_recibo_oc(po: str, nuevo=0) -> dict:
     if not pr.items:
         frappe.throw(_("La orden {0} ya no tiene nada pendiente por recibir.").format(po))
     costeo = po_doc.get("costeo")
-    wh = frappe.db.get_value("Costeo", costeo, "almacen_materias_primas") if costeo else None
-    if wh:
-        pr.set_warehouse = wh
-        for it in pr.items:
-            it.warehouse = wh
+    from costeo_yelke.api.compra_intercompania import ajustar_recibo_otra_compania, es_compra_otra_compania
+
+    if es_compra_otra_compania(po_doc):
+        # Comprada con otra razón social: entra al almacén de ESA compañía y todavía no
+        # es material del proyecto (entra con el recibo interno).
+        ajustar_recibo_otra_compania(pr, po_doc)
+    else:
+        wh = frappe.db.get_value("Costeo", costeo, "almacen_materias_primas") if costeo else None
+        if wh:
+            pr.set_warehouse = wh
+            for it in pr.items:
+                it.warehouse = wh
     _aplicar_impuestos_doc(pr)  # el PR normalmente hereda impuestos de la OC; aseguramos
 
     pr.flags.ignore_permissions = True
@@ -8006,15 +8059,19 @@ def get_lotes_produccion(plan: str) -> dict:
     material_pos = frappe.get_all(
         "Purchase Order",
         filters=_f_mat,
-        fields=["name", "lote_ref", "docstatus", "supplier", "supplier_name", "per_received", "enviado_el"],
+        fields=["name", "lote_ref", "docstatus", "supplier", "supplier_name", "per_received", "enviado_el", "company"],
         order_by="creation asc",
     ) if frappe.db.has_column("Purchase Order", "lote_ref") else []
+    from costeo_yelke.api.compra_intercompania import estado_interno_oc
+
     for p in material_pos:
         # Puede tener VARIOS recibos (el proveedor entrega por partes, ver
         # estado_recibos_oc): receipt_validated = recibido COMPLETO.
         p.update(estado_recibos_oc(p["name"]))
         # Factura de compra de lo recibido (borrador o validada).
         p["factura"] = _factura_de_recepciones({r["name"] for r in p["receipts"]})
+        # Comprada con otra razón social: sus pasos internos (remisión y recibo interno).
+        p["interno"] = estado_interno_oc(p["name"])
     material_pos_by_lote = {}
     for p in material_pos:
         material_pos_by_lote.setdefault(p["lote_ref"], []).append(p)
@@ -11469,6 +11526,10 @@ def validar_envio_capturado_recibo(doc, method=None):
     # trabajo ya se capturó en el propio recibo del taller. Tampoco las devoluciones.
     if doc.get("is_return") or (doc.doctype == "Purchase Receipt" and doc.get("subcontracting_receipt")):
         return
+    # Recibo INTERNO entre compañías: el flete no se traslada (se queda en la compañía
+    # que compró; compra_intercompania.sin_flete_interno).
+    if doc.doctype == "Purchase Receipt" and doc.get("oc_origen"):
+        return
     if doc.doctype == "Purchase Receipt":
         capturado = _envio_capturado_taxes(doc)
     elif doc.doctype == "Subcontracting Receipt":
@@ -11649,10 +11710,20 @@ def get_documento_compra(doctype: str, name: str) -> dict:
         # Consumo por prenda × tallas del lote (api/consumo_oc.py): dato INTERNO para
         # revisar la OC en pantalla; no va en el formato impreso.
         "consumo": _consumo_doc(doc),
+        # «Compra con» (api/compra_intercompania.py): compañía con la que se emite la OC.
+        "compra_con": _compra_con_doc(doc),
         "enviar_a_taller": doc.get("enviar_a_taller") or "",
         "enviar_a_direccion": doc.get("enviar_a_direccion") or "",
         "items": items,
     }
+
+
+def _compra_con_doc(doc):
+    if doc.doctype != "Purchase Order":
+        return None
+    from costeo_yelke.api.compra_intercompania import info_compra_con
+
+    return info_compra_con(doc)
 
 
 def _consumo_doc(doc):

@@ -192,6 +192,27 @@ def _resumen_venta(doc):
     return resumen, _renglones(doc, moneda), alertas, moneda
 
 
+def _resumen_interno(doc):
+    """Remisión, recibo o factura de venta INTERNOS entre compañías (compra con otra
+    razón social, api/compra_intercompania.py)."""
+    moneda = doc.currency
+    otra = doc.get("customer_name") or doc.get("customer") or doc.get("supplier_name") or doc.get("supplier")
+    de, a = (doc.company, otra) if doc.doctype != "Purchase Receipt" else (otra, doc.company)
+    resumen = [_t(_("Venta interna"), f"{de} → {a}"),
+               _m(_("Subtotal"), doc.net_total, moneda), *_impuestos(doc, moneda), _m(_("Total"), doc.grand_total, moneda),
+               _t(_("Precio"), _("al costo de la orden de compra, sin flete"))]
+    if doc.get("oc_origen"):
+        resumen.append(_t(_("Orden de compra"), doc.oc_origen))
+    if doc.get("lote_origen"):
+        resumen.append(_t(_("Lote"), doc.lote_origen))
+    if doc.get("costeo_origen"):
+        resumen.append(_t(_("Costeo"), doc.costeo_origen))
+    alertas = []
+    if doc.doctype == "Sales Invoice" and doc.meta.has_field("factura_pdf") and not doc.get("factura_pdf"):
+        alertas.append({"tono": "bad", "texto": _("Falta el PDF de la factura. Sin él no se puede aprobar.")})
+    return resumen, _renglones(doc, moneda), alertas, moneda
+
+
 def _resumen_compra(doc):
     moneda = doc.currency
     empresa = frappe.db.get_value("Company", doc.company, "default_currency")
@@ -263,7 +284,7 @@ def get_resumen_documento(doctype: str, name: str, tipo: str = None) -> dict:
                                                           "puede_aprobar": puede_aprobar_precios(),
                                                           "puede_regresar": puede_aprobar_precios()},
         }
-    if not nivel_aprobacion(doctype):
+    if not nivel_aprobacion(doctype, name):
         frappe.throw(_("{0} no pasa por aprobación.").format(_(doctype)))
     doc = frappe.get_doc(doctype, name)
     if doctype == "Costeo":
@@ -272,6 +293,9 @@ def get_resumen_documento(doctype: str, name: str, tipo: str = None) -> dict:
     elif doctype in ("Quotation", "Sales Order"):
         resumen, renglones, alertas, moneda = _resumen_venta(doc)
         adjuntos = _adjuntos(doc, ("oc_cliente_archivo",))
+    elif doctype in ("Delivery Note", "Sales Invoice", "Purchase Receipt"):
+        resumen, renglones, alertas, moneda = _resumen_interno(doc)
+        adjuntos = _adjuntos(doc, ("factura_pdf", "factura_xml")) if doctype == "Sales Invoice" else []
     else:
         resumen, renglones, alertas, moneda = _resumen_compra(doc)
         adjuntos = _adjuntos(doc, ("factura_pdf", "factura_xml"))

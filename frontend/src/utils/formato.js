@@ -95,6 +95,10 @@ export const TIPOS_DOC = {
   cot: { pill: "p-pill-ok" },
   ov: { pill: "p-pill-ok" },
   fc: { pill: "p-pill-wait" },
+  // Internos entre compañías (compra con otra razón social).
+  "rem-int": { pill: "p-pill-now" },
+  "rec-int": { pill: "p-pill-now" },
+  "fv-int": { pill: "p-pill-wait" },
   costeo: { pill: "p-pill-off" },
   precio: { pill: "p-pill-off" },
 };

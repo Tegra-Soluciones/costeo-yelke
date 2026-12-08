@@ -3283,7 +3283,7 @@
         <p v-else-if="panelProv.cargando" class="p-meta">Preparando el documento…</p>
 
         <!-- Orden de compra (y, desde "⋯", solicitud de cotización / presupuesto) -->
-        <div v-else-if="!['recibo', 'factura'].includes(panelProv.tab)">
+        <div v-else-if="!['recibo', 'factura', 'remision', 'interno'].includes(panelProv.tab)">
           <FranjaAprobacion
             v-if="docCompra && docCompra.doctype === 'Purchase Order' && Number(docCompra.docstatus) === 0"
             class="mb-4" doctype="Purchase Order" :name="docCompra.name" :guardar="guardarDocCompra"
@@ -3302,10 +3302,28 @@
             :requires-review="docCompra.requiere_doble_validacion" :reviewed="docCompra.revisado_yelke"
             :reviewed-by="docCompra.revisado_por_yelke" :reviewed-at="docCompra.revisado_en_yelke"
             :puede-revisar="permisosValidacion.puede_revisar" :puede-aprobar="permisosValidacion.puede_aprobar"
+            @compra-con="cambiarCompraCon"
           />
           <VacioEstado
             v-else icono="documento" :titulo="VACIO_PASO[panelProv.tab]?.titulo || 'Todavía no hay documento'"
             :detalle="VACIO_PASO[panelProv.tab]?.detalle || 'Créalo con el botón de abajo.'"
+          />
+        </div>
+
+        <!-- Remisión interna / recibo interno (compra con otra razón social) -->
+        <div v-else-if="['remision', 'interno'].includes(panelProv.tab)">
+          <FranjaAprobacion
+            v-if="docInterno && Number(docInterno.docstatus) === 0" class="mb-4"
+            :doctype="docInterno.doctype" :name="docInterno.name" :guardar="guardarInternoParaAprobacion"
+            @estado="(s) => (aprobPanel[docInterno.name] = s)" @cambio="trasAprobacionInterno"
+          />
+          <DocInternoPanel v-if="docInterno" ref="docInternoRef" :doc="docInterno" @guardado="(r) => (docInterno = r)" />
+          <VacioEstado
+            v-else icono="bandeja"
+            :titulo="panelProv.tab === 'remision' ? 'Todavía no hay remisión interna' : 'Todavía no hay recibo interno'"
+            :detalle="panelProv.tab === 'remision'
+              ? `${grpPanelProv?.po?.interno?.compania_compra || 'La compañía que compró'} le vende a ${grpPanelProv?.po?.interno?.compania_proyecto || 'la del proyecto'} lo recibido, al costo y sin flete.`
+              : `Con él, el material entra a ${grpPanelProv?.po?.interno?.compania_proyecto || 'la compañía del proyecto'} y cuenta como recibido del lote.`"
           />
         </div>
 
@@ -3350,6 +3368,38 @@
           :preview-url="pinvDoc ? printUrl('Purchase Invoice', pinvDoc.name) : ''" :preview-key="previewKey"
         />
         <ActividadPlegable data-libre v-if="docPanelProv && !panelProv.cargando" :doctype="doctypePanelProv" :name="docPanelProv.name" />
+      </PanelLateral>
+
+      <!-- ═══ Panel lateral · Factura de venta interna (compra con otra razón social) ═══ -->
+      <PanelLateral
+        :abierto="panelVentaInterna.abierto" eyebrow="Factura de venta interna"
+        :titulo="panelVentaInterna.fila ? `${panelVentaInterna.fila.company} → ${panelVentaInterna.fila.contraparte}` : ''"
+        :meta="docVentaInterna?.name || (panelVentaInterna.fila ? `remisión ${panelVentaInterna.fila.source_name}` : '')"
+        :acciones="accionesVentaInterna" :ocupado="advancing"
+        :solo-lectura="!puedeEditar('facturas') ? 'La captura la hace Facturas' : ''"
+        ancho="760px" @cerrar="panelVentaInterna.abierto = false"
+      >
+        <template #pill>
+          <Pill :estado="!docVentaInterna ? 'off' : Number(docVentaInterna.docstatus) === 1 ? 'fac' : 'wait'"
+                :texto="!docVentaInterna ? 'Sin factura' : Number(docVentaInterna.docstatus) === 1 ? 'Validada' : 'Borrador'" />
+        </template>
+        <template #enlaces>
+          <button data-libre v-if="docVentaInterna" class="p-btn-ghost h-8 text-[12.5px] px-2" @click="openPdf('Sales Invoice', docVentaInterna.name)">Vista previa</button>
+          <a v-if="docVentaInterna" class="p-btn-ghost h-8 text-[12.5px] px-2" :href="`/app/sales-invoice/${docVentaInterna.name}`" target="_blank">ERPNext ↗</a>
+        </template>
+        <VacioEstado v-if="panelVentaInterna.error" icono="alerta" titulo="No se pudo abrir la factura" :detalle="panelVentaInterna.error" />
+        <p v-else-if="panelVentaInterna.cargando" class="p-meta">Cargando…</p>
+        <template v-else>
+          <FranjaAprobacion
+            v-if="docVentaInterna && Number(docVentaInterna.docstatus) === 0" class="mb-4"
+            doctype="Sales Invoice" :name="docVentaInterna.name" :guardar="guardarVentaInternaParaAprobacion"
+            @estado="(s) => (aprobPanel[docVentaInterna.name] = s)" @cambio="recargarVentaInterna(docVentaInterna.name)"
+          />
+          <DocInternoPanel v-if="docVentaInterna" ref="docVentaInternaRef" :doc="docVentaInterna" @guardado="(r) => (docVentaInterna = r)" />
+          <VacioEstado v-else icono="factura" titulo="Todavía no hay factura de venta interna"
+                       :detalle="`Se crea desde la remisión ${panelVentaInterna.fila?.source_name || ''}, al costo y sin flete. Después adjuntas el PDF del CFDI y la valida Dirección.`" />
+          <ActividadPlegable data-libre v-if="docVentaInterna" doctype="Sales Invoice" :name="docVentaInterna.name" />
+        </template>
       </PanelLateral>
 
       <!-- ═══ Panel lateral · Orden a un taller (Preparación · paso 3) ═══
@@ -3806,6 +3856,7 @@ import DocumentActionModals from "@/components/DocumentActionModals.vue";
 import DocStatusPill from "@/components/DocStatusPill.vue";
 import ProductionProgressBar from "@/components/ProductionProgressBar.vue";
 import PurchaseDocPanel from "@/components/PurchaseDocPanel.vue";
+import DocInternoPanel from "@/components/DocInternoPanel.vue";
 import ReporteFinalPanel from "@/components/ReporteFinalPanel.vue";
 import OcClienteAdjunto from "@/components/OcClienteAdjunto.vue";
 import TiraRecibos from "@/components/TiraRecibos.vue";
@@ -4894,7 +4945,7 @@ const dnSel = ref("");
 const dnForm = reactive({ posting_date: "", entrega_estimada: "", shipping_address_name: "", customer_address: "", flete_proveedor: "", flete_costo: 0 , flete_incluye_iva: 0 });
 const reporte = ref(null);
 const reporteLoading = ref(false);
-const compras = reactive({ materiales: [], maquila: [], fletes: [] });
+const compras = reactive({ materiales: [], maquila: [], fletes: [], internas: [] });
 const pinvSel = ref(null);
 const pinvDoc = ref(null);
 const pinvForm = reactive({ posting_date: "", due_date: "", bill_no: "", bill_date: "", payment_terms_template: "", tc_name: "", conversion_rate: 1, flete_cobra_iva: 0 });
@@ -4973,6 +5024,21 @@ async function guardarCosteoParaAprobacion() {
 async function trasAprobacionCosteo() { await loadCosteoData(); }
 async function trasAprobacionVenta() { await loadRelated(); previewKey.value++; }
 async function trasAprobacionDocCompra() { await loadLotesProduccion(); await irPasoProveedor(panelProv.tab); }
+/** «Compra con»: emite la OC (borrador) con otra razón social. El servidor crea la
+ *  orden en esa compañía y borra el borrador anterior, así que cambia de nombre. */
+async function cambiarCompraCon(company) {
+  const d = docCompra.value;
+  if (!d || company === d.company) return;
+  advancing.value = true;
+  try {
+    await guardarDocCompra();
+    const r = await call("costeo_yelke.api.compra_intercompania.cambiar_compania_oc", { po: d.name, company });
+    await loadLotesProduccion();
+    await irPasoProveedor("oc");
+    showToast(`Orden emitida con ${company}: ${r.name}`);
+  } catch (e) { showToast(e.message || "No se pudo cambiar la compañía", "error"); }
+  finally { advancing.value = false; }
+}
 async function trasAprobacionSub() { if (subPo.value) await selectSub(subPo.value.name); await loadLotesProduccion(); }
 async function trasAprobacionPinv() { if (pinvDoc.value) await loadPinv(pinvDoc.value.name); await loadCompras(); }
 
@@ -5737,6 +5803,27 @@ const facturasTodas = computed(() => {
       pendiente: f.docstatus !== 1 ? 1 : 0,
     }, "Purchase Invoice"));
   }
+  // Compra con otra razón social (api/compra_intercompania.py): la venta interna (la
+  // compañía que compró le factura a la del proyecto) y la compra interna (la del
+  // proyecto la registra). Van aparte de la factura del proveedor.
+  for (const f of compras.internas || []) {
+    const fac = f.factura;
+    const ds = fac?.docstatus;
+    const venta = f.tipo === "venta_interna";
+    const bloqueo = !venta && f.falta_venta && !fac ? "Primero valida la factura de venta interna de esta remisión." : "";
+    const fila = {
+      tipo: f.tipo, nombre: f.source_name, lotes: [f.lote_ref || ""],
+      estado: ds === 1 ? "fac" : fac ? "wait" : bloqueo ? "wait" : "off",
+      titulo: venta ? `${f.company} → ${f.contraparte}` : `${f.contraparte} → ${f.company}`,
+      meta: juntar(fac?.name, venta ? `remisión ${f.source_name}` : `recibo interno ${f.source_name}`, f.purchase_order),
+      importe: Number(f.monto || 0),
+      pill: ds === 1 ? { estado: "fac", texto: "Validada" } : fac ? { estado: "wait", texto: "Borrador" }
+        : bloqueo ? { estado: "wait", texto: "Espera venta" } : { estado: "off", texto: "Sin factura" },
+      pendiente: ds !== 1 ? 1 : 0, bloqueo,
+    };
+    fila.ir = venta ? () => abrirVentaInterna(f) : () => abrirFacturaDesdeBandeja("Purchase Receipt", fila);
+    filas.push(fila);
+  }
   // La factura al cliente (una por orden de venta): se captura en el paso Facturar.
   const si = related.sales_invoice;
   if (si) {
@@ -5751,7 +5838,8 @@ const facturasTodas = computed(() => {
   }
   return filas;
 });
-const TIPO_FAC = { material: "Material", maquila: "Maquila", flete: "Flete", venta: "Venta al cliente" };
+const TIPO_FAC = { material: "Material", maquila: "Maquila", flete: "Flete", venta: "Venta al cliente",
+  venta_interna: "Venta interna", compra_interna: "Compra interna" };
 const facturasLote = computed(() => facturasTodas.value
   .filter((f) => enLote(...f.lotes))
   .map((f) => ({ ...f, meta: juntar(etiquetaLote(f.lotes.filter(Boolean).join(" y ")), f.meta) }))
@@ -6063,6 +6151,12 @@ function caminoProveedor(grp, { conOpcionales = false } = {}) {
   orden.push(["oc", avisoEnvio ? (po.enviado_el ? "Orden enviada" : "Orden sin enviar") : "Orden de compra",
     po?.docstatus === 1]);
   orden.push(["recibo", "Recibo", !!po?.receipt_validated]);
+  // Comprada con otra razón social (api/compra_intercompania.py): la venta interna a
+  // la compañía del proyecto, en dos pasos, antes de la factura del proveedor.
+  if (po?.interno?.aplica) {
+    orden.push(["remision", "Remisión interna", !!po.interno.remision_completa]);
+    orden.push(["interno", "Recibo interno", !!po.interno.interno_completo]);
+  }
   orden.push(["factura", "Factura", po?.factura?.docstatus === 1]);
 
   const hechos = Object.fromEntries(orden.map(([k, , h]) => [k, h]));
@@ -6100,6 +6194,63 @@ function limpiarDocsCompra() {
   docCompra.value = null;
   reciboPr.value = null;
   pinvDoc.value = null;
+  docInterno.value = null;
+}
+// Remisión / recibo interno del proveedor abierto (compra con otra razón social).
+const docInterno = ref(null);
+const docInternoRef = ref(null);
+const DOCTYPE_INTERNO = { remision: "Delivery Note", interno: "Purchase Receipt" };
+async function cargarDocInterno(doctype, name) {
+  docInterno.value = await call("costeo_yelke.api.compra_intercompania.get_documento_interno", { doctype, name });
+}
+/** Carga (y con `crear`, crea) el documento interno del paso. Sin `crear` abre el
+ *  borrador o el último; con `crear` y nada pendiente, el servidor lo dice. */
+async function abrirPasoInterno(tab, grp, { crear = false, nuevo = false } = {}) {
+  const it = grp?.po?.interno || {};
+  const lista = tab === "remision" ? (it.remisiones || []) : (it.recibos_internos || []);
+  let nombre = nuevo ? null : ((lista.find((d) => Number(d.docstatus) === 0) || lista[lista.length - 1])?.name || null);
+  if (!nombre && (crear || nuevo)) {
+    const r = tab === "remision"
+      ? await call("costeo_yelke.api.compra_intercompania.crear_remision_interna", { po: grp.po.name })
+      : await call("costeo_yelke.api.compra_intercompania.crear_recibo_interno_de_oc", { po: grp.po.name });
+    nombre = r.name;
+    await loadLotesProduccion();
+  }
+  if (nombre) await cargarDocInterno(DOCTYPE_INTERNO[tab], nombre);
+}
+async function guardarInterno() {
+  if (!docInternoRef.value) return;
+  advancing.value = true;
+  try { docInterno.value = await docInternoRef.value.guardar(); showToast("Guardado"); }
+  catch (e) { showToast(e.message || "No se pudo guardar", "error"); }
+  finally { advancing.value = false; }
+}
+async function guardarInternoParaAprobacion() {
+  if (docInternoRef.value) docInterno.value = await docInternoRef.value.guardar();
+}
+async function validarInterno() {
+  const d = docInterno.value;
+  if (!d) return;
+  advancing.value = true;
+  try {
+    if (docInternoRef.value) await docInternoRef.value.guardar();
+    await call("costeo_yelke.api.compra_intercompania.validar_documento_interno", { doctype: d.doctype, name: d.name });
+    await loadLotesProduccion();
+    await cargarDocInterno(d.doctype, d.name);
+    showToast(d.doctype === "Delivery Note" ? "Remisión interna validada" : "Recibo interno validado: el material ya es del proyecto");
+  } catch (e) { showToast(e.message || "No se pudo validar", "error"); }
+  finally { advancing.value = false; }
+}
+async function trasAprobacionInterno() {
+  const d = docInterno.value;
+  await loadLotesProduccion();
+  if (d) await cargarDocInterno(d.doctype, d.name);
+}
+async function nuevoInterno(tab) {
+  advancing.value = true;
+  try { await abrirPasoInterno(tab, grpPanelProv.value, { nuevo: true }); }
+  catch (e) { showToast(e.message || "No se pudo crear", "error"); }
+  finally { advancing.value = false; }
 }
 /** El grupo vivo del proveedor abierto -- se vuelve a buscar en cada recarga de
  *  lotes para no quedarse con un objeto congelado (mismo motivo que celdaRef). */
@@ -6114,8 +6265,70 @@ function cerrarPaneles() {
   panelOcTaller.abierto = false;
   panelFactura.abierto = false;
   panelRemision.abierto = false;
+  panelVentaInterna.abierto = false;
   if (nuevoLoteForm.open) cerrarNuevoLote();
 }
+
+// ── Panel "Factura de venta interna" (bandeja de Facturas) ───────────────────
+// Compra con otra razón social: la compañía que compró le factura a la del proyecto
+// lo que le remitió (api/compra_intercompania.py). Necesita su PDF y la aprobación de
+// Dirección; la compra interna se registra después, en el panel de factura de compra.
+const panelVentaInterna = reactive({ abierto: false, cargando: false, error: "", fila: null });
+const docVentaInterna = ref(null);
+const docVentaInternaRef = ref(null);
+async function abrirVentaInterna(f) {
+  cerrarPaneles();
+  Object.assign(panelVentaInterna, { abierto: true, cargando: true, error: "", fila: f });
+  docVentaInterna.value = null;
+  try {
+    if (f.factura?.name) docVentaInterna.value = await call("costeo_yelke.api.compra_intercompania.get_documento_interno",
+      { doctype: "Sales Invoice", name: f.factura.name });
+  } catch (e) { panelVentaInterna.error = e.message || "No se pudo abrir la factura."; }
+  finally { panelVentaInterna.cargando = false; }
+}
+async function recargarVentaInterna(name) {
+  await loadCompras();
+  docVentaInterna.value = await call("costeo_yelke.api.compra_intercompania.get_documento_interno", { doctype: "Sales Invoice", name });
+}
+async function crearVentaInterna() {
+  advancing.value = true;
+  try {
+    const r = await call("costeo_yelke.api.compra_intercompania.crear_factura_venta_interna", { remision: panelVentaInterna.fila.source_name });
+    await recargarVentaInterna(r.name);
+    showToast("Factura de venta interna creada (borrador): adjunta su PDF");
+  } catch (e) { showToast(e.message || "No se pudo crear la factura", "error"); }
+  finally { advancing.value = false; }
+}
+async function guardarVentaInterna() {
+  if (!docVentaInternaRef.value) return;
+  advancing.value = true;
+  try { docVentaInterna.value = await docVentaInternaRef.value.guardar(); showToast("Guardado"); }
+  catch (e) { showToast(e.message || "No se pudo guardar", "error"); }
+  finally { advancing.value = false; }
+}
+async function guardarVentaInternaParaAprobacion() {
+  if (docVentaInternaRef.value) docVentaInterna.value = await docVentaInternaRef.value.guardar();
+}
+async function validarVentaInterna() {
+  const d = docVentaInterna.value;
+  if (!d) return;
+  advancing.value = true;
+  try {
+    if (docVentaInternaRef.value) await docVentaInternaRef.value.guardar();
+    await call("costeo_yelke.api.compra_intercompania.validar_documento_interno", { doctype: "Sales Invoice", name: d.name });
+    await recargarVentaInterna(d.name);
+    showToast("Factura de venta interna validada");
+  } catch (e) { showToast(e.message || "No se pudo validar", "error"); }
+  finally { advancing.value = false; }
+}
+const accionesVentaInterna = computed(() => {
+  if (!puedeEditar("facturas")) return [];
+  const d = docVentaInterna.value;
+  if (!d) return panelVentaInterna.cargando || panelVentaInterna.error ? [] : [pri("Crear factura de venta interna", crearVentaInterna)];
+  if (Number(d.docstatus) === 1) return [];
+  if (!validaDirecto(d.name) || enAprobacion(d.name)) return [sec("Guardar", guardarVentaInterna)];
+  return [sec("Guardar", guardarVentaInterna), pri("Validar factura", validarVentaInterna)];
+});
 
 // ── Panel "Remisión" (el paso Enviar, movido aquí) ───────────────────────────
 // El paso "Enviar" del stepper principal se quitó: la remisión se arma y se valida
@@ -6203,7 +6416,7 @@ async function irPasoProveedor(tab, { poEsperada = "", crear = false, forzar = f
   // grp.po.receipt_validated), que en ese instante pueden no reflejar todavía lo que
   // acabamos de validar. Sin esto la guarda contestaba "Primero valida la orden de
   // compra" y el panel se quedaba en la OC -- lo que se veía como "no pasó al recibo".
-  if (!forzar && ["oc", "recibo", "factura"].includes(tab)) {
+  if (!forzar && ["oc", "recibo", "remision", "interno", "factura"].includes(tab)) {
     const paso = pasosPanelProv.value.find((x) => x.clave === tab);
     if (paso?.bloqueado) { showToast(paso.motivo, "error"); return; }
   }
@@ -6228,7 +6441,8 @@ async function irPasoProveedor(tab, { poEsperada = "", crear = false, forzar = f
     const grpUsado = poEsperada && grp.po?.name !== poEsperada
       ? { ...grp, po: { ...(grp.po || {}), name: poEsperada, docstatus: 1 } }
       : grp;
-    await toggleLoteDoc(loteActivo.value, grpUsado, tab, { crear });
+    if (tab === "remision" || tab === "interno") await abrirPasoInterno(tab, grpUsado, { crear });
+    else await toggleLoteDoc(loteActivo.value, grpUsado, tab, { crear });
     // Varias de las funciones que crean el documento (generarOcLote, crearRfqLote…)
     // avisan del fallo con un toast y regresan sin lanzar: si solo se mirara la
     // excepción, el panel se quedaba en "Preparando el documento…" para siempre y
@@ -6276,6 +6490,8 @@ const pasosPanelProv = computed(() => {
     rfq: "", sq: "",
     oc: "",
     recibo: po?.docstatus === 1 ? "" : "Primero valida la orden de compra",
+    remision: po?.hay_recibo_validado ? "" : "Primero valida el recibo de compra",
+    interno: Number(po?.interno?.remitido_validado) > 0 ? "" : "Primero valida la remisión interna",
     // La factura se registra cuando llegó TODO lo de la orden, no con una entrega parcial.
     factura: po?.recibido_completo || po?.factura ? ""
       : po?.hay_recibo_validado ? `Falta recibir ${fmtCantidad(po.pendiente_recibir)}; la factura se registra cuando llegue todo`
@@ -6297,18 +6513,20 @@ const pasosPanelProv = computed(() => {
  *  el recibo y la factura caían en "purchase-order" y el enlace abría una Orden de
  *  Compra con el nombre de un Recibo: una pantalla vacía, como si el documento no
  *  existiera. */
-const DESK_DE_PASO = { recibo: "purchase-receipt", factura: "purchase-invoice" };
+const DESK_DE_PASO = { recibo: "purchase-receipt", factura: "purchase-invoice", remision: "delivery-note", interno: "purchase-receipt" };
 const deskDelPaso = computed(() =>
   DESK_DE_PASO[panelProv.tab] || DOC_COMPRA[panelProv.tab]?.desk || "purchase-order");
 
 const docPanelProv = computed(() =>
-  panelProv.tab === "recibo" ? reciboPr.value
+  DOCTYPE_INTERNO[panelProv.tab] ? docInterno.value
+  : panelProv.tab === "recibo" ? reciboPr.value
     : panelProv.tab === "factura" ? pinvDoc.value
       : docCompra.value);
 // El recibo y la factura no traen `doctype`: sin esto la vista previa pedía
 // /printview?doctype=undefined (error 500) y la actividad no cargaba.
 const doctypePanelProv = computed(() =>
-  panelProv.tab === "recibo" ? "Purchase Receipt"
+  DOCTYPE_INTERNO[panelProv.tab] ? DOCTYPE_INTERNO[panelProv.tab]
+  : panelProv.tab === "recibo" ? "Purchase Receipt"
     : panelProv.tab === "factura" ? "Purchase Invoice"
       : docCompra.value?.doctype || "Purchase Order");
 const panelProvMeta = computed(() => {
@@ -6328,8 +6546,8 @@ const pillPanelProv = computed(() => {
 /** Un paso que pertenece a otra vista se ve, pero no se captura desde aquí (§6.3). */
 const panelProvSoloLectura = computed(() => {
   if (panelProv.tab === "factura" && !puedeEditar("facturas")) return "La captura la hace Facturas";
-  if (panelProv.tab === "recibo" && !puedeEditar("materia") && !puedeEditar("envios")) return "La captura la hace Envíos";
-  if (!["recibo", "factura"].includes(panelProv.tab) && !puedeEditar("materia")) return "La captura la hace Materia prima";
+  if (["recibo", "remision", "interno"].includes(panelProv.tab) && !puedeEditar("materia") && !puedeEditar("envios")) return "La captura la hace Envíos";
+  if (!["recibo", "remision", "interno", "factura"].includes(panelProv.tab) && !puedeEditar("materia")) return "La captura la hace Materia prima";
   return "";
 });
 /** El paso que sigue en el camino de ESTE proveedor (el camino depende de si
@@ -6352,6 +6570,8 @@ const BOTON_PASAR_A = {
   sq: "Pasar al presupuesto",
   oc: "Pasar a la orden de compra",
   recibo: "Pasar al recibo",
+  remision: "Pasar a la remisión interna",
+  interno: "Pasar al recibo interno",
   factura: "Pasar a la factura",
 };
 /** Pasos cuyo documento se genera al llegar (los demás se capturan a mano). */
@@ -6372,6 +6592,19 @@ const accionesPanelProv = computed(() => {
     if (pinvValidated.value) return [];
     if (!validaDirecto(pinvDoc.value.name) || enAprobacion(pinvDoc.value.name)) return [sec("Guardar", guardarPinv)];
     return [sec("Guardar", guardarPinv), pri("Validar factura", validarFacturaInline)];
+  }
+  if (DOCTYPE_INTERNO[panelProv.tab]) {
+    const tab = panelProv.tab;
+    const d = docInterno.value;
+    const it = grpPanelProv.value?.po?.interno || {};
+    if (!d) return [pri(tab === "remision" ? "Crear remisión interna" : "Crear recibo interno", () => irPasoProveedor(tab, { crear: true }))];
+    if (Number(d.docstatus) === 1) {
+      if (tab === "remision" && Number(it.por_remitir) > 0.0001) return [pri(`Registrar otra remisión · faltan ${fmtCantidad(it.por_remitir)}`, () => nuevoInterno("remision"))];
+      if (tab === "interno" && Number(it.por_recibir_interno) > 0.0001) return [pri(`Registrar otro recibo interno · faltan ${fmtCantidad(it.por_recibir_interno)}`, () => nuevoInterno("interno"))];
+      return [accionPasarA(tab)].filter(Boolean);
+    }
+    if (!validaDirecto(d.name) || enAprobacion(d.name)) return [sec("Guardar", guardarInterno)];
+    return [sec("Guardar", guardarInterno), pri("Validar", validarInterno)];
   }
   if (panelProv.tab === "recibo") {
     // Recibo ya validado: si la orden todavía tiene pendiente (entrega parcial), lo
@@ -8964,7 +9197,9 @@ async function abrirFacturaFuente(source_doctype, source_name, supplier_name) {
     return;
   }
   await loadCompras();
-  const fila = [...compras.materiales, ...compras.maquila].find((m) => m.name === source_name);
+  const interna = (compras.internas || []).find((f) => f.tipo === "compra_interna" && f.source_name === source_name);
+  const fila = [...compras.materiales, ...compras.maquila].find((m) => m.name === source_name)
+    || (interna ? { name: interna.source_name, supplier_name: interna.contraparte, base_net_total: interna.monto, invoice: interna.factura } : null);
   if (fila) await selectCompra(source_doctype, fila);
   else { pinvSel.value = { source_doctype, source_name, supplier_name, pendiente: 0 }; pinvDoc.value = null; }
 }
@@ -9105,6 +9340,7 @@ async function loadCompras() {
       costeo: docName.value, sales_order: activeSOName.value || null,
     });
     compras.materiales = r.materiales || []; compras.maquila = r.maquila || []; compras.fletes = r.fletes || [];
+    compras.internas = r.internas || [];
   } catch { /* ignore */ }
 }
 async function selectCompra(source_doctype, row) {

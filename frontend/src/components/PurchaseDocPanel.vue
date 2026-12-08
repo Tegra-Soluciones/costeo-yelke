@@ -27,6 +27,17 @@
              elige; el recibo la hereda. El tipo de cambio se captura a mano o se toma
              el de referencia del sistema ("Usar el del sistema"). Al guardar con otra
              moneda, los precios se reexpresan en ella (ver _aplicar_moneda). -->
+        <!-- «Compra con» (api/compra_intercompania.py): la razón social con la que se
+             emite la orden. Con la otra, después del recibo siguen la remisión y el
+             recibo internos hacia la del proyecto. Solo en borrador y sin recibos. -->
+        <div v-if="doc.compra_con">
+          <label class="field-label">Compra con</label>
+          <select v-if="doc.compra_con.editable && !isValidated" :value="doc.compra_con.actual" class="field-input" @change="emit('compra-con', $event.target.value)">
+            <option v-for="c in doc.compra_con.opciones" :key="c" :value="c">{{ c }}{{ c === doc.compra_con.proyecto ? ' (del proyecto)' : '' }}</option>
+          </select>
+          <div v-else class="field-input bg-surface-raised/60 truncate">{{ doc.compra_con.actual }}</div>
+          <p v-if="doc.compra_con.otra" class="text-[11px] text-ink-light mt-1">Después se vende al costo a {{ doc.compra_con.proyecto }} (remisión y recibo internos).</p>
+        </div>
         <div v-if="doc.has_currency">
           <label class="field-label">Moneda</label>
           <select v-if="!isValidated" v-model="form.currency" class="field-input">
@@ -366,7 +377,7 @@ const props = defineProps({
   puedeRevisar: { type: Boolean, default: true },
   puedeAprobar: { type: Boolean, default: true },
 });
-const emit = defineEmits(["save", "validate", "review", "pull-prices", "send", "preview", "shipping-missing"]);
+const emit = defineEmits(["save", "validate", "review", "pull-prices", "send", "preview", "shipping-missing", "compra-con"]);
 const ivaFlete = computed(() => Math.round((Number(props.form.shipping_cost) || 0) * 16) / 100);
 // Base sin IVA del flete externo (lo que se suma al inventario).
 const baseFlete = computed(() => {

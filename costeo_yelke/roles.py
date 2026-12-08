@@ -237,7 +237,17 @@ DOCUMENTOS_CON_APROBACION = {
     "Sales Order": "simple",
     "Purchase Invoice": "simple",
     "Purchase Order": "doble",  # materia prima y maquila: mismo doctype
+    # Solo los INTERNOS entre compañías (api/compra_intercompania.py): la remisión y
+    # la factura de venta de la compañía que compró, y el recibo interno de la del
+    # proyecto. Las remisiones, recibos y facturas de venta normales NO pasan por
+    # aprobación -- nivel_aprobacion lo decide documento por documento.
+    "Delivery Note": "simple",
+    "Purchase Receipt": "simple",
+    "Sales Invoice": "simple",
 }
+
+# Doctypes de DOCUMENTOS_CON_APROBACION que solo piden aprobación cuando son internos.
+SOLO_INTERNOS_CON_APROBACION = frozenset({"Delivery Note", "Purchase Receipt", "Sales Invoice"})
 
 ROL_DIRECTOR = "Director Yelke"
 ROL_APROBADOR = "Aprobador de Documentos Yelke"
@@ -247,9 +257,20 @@ ROL_REVISOR = "Revisor de Documentos Yelke"
 ROLES_APROBAR_PRECIOS = (ROL_CEO_LEGACY, ROL_DIRECTOR, "Aprobador de Precios Yelke")
 
 
-def nivel_aprobacion(doctype):
-    """'simple', 'doble' o None si el documento no pasa por aprobación."""
-    return DOCUMENTOS_CON_APROBACION.get(doctype)
+def nivel_aprobacion(doctype, doc=None):
+    """'simple', 'doble' o None si el documento no pasa por aprobación.
+
+    Remisión, recibo y factura de venta solo pasan cuando son INTERNOS entre
+    compañías: para esos doctypes hace falta ``doc`` (el documento o su nombre); sin
+    él se responde None, para que nada de lo normal quede atorado en aprobación."""
+    nivel = DOCUMENTOS_CON_APROBACION.get(doctype)
+    if nivel and doctype in SOLO_INTERNOS_CON_APROBACION:
+        if doc is None:
+            return None
+        from costeo_yelke.api.compra_intercompania import es_documento_interno
+
+        return nivel if es_documento_interno(doctype, doc) else None
+    return nivel
 
 
 def puede_ver_panel_direccion(user=None):
