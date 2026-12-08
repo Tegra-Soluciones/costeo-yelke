@@ -526,7 +526,11 @@ html body:last-child .print-format td img { width: auto !important; }
                 {#- «Enviar a» de este material (api/envio_oc.py), solo informativo. -#}
                 {%- set env = envio_renglon(row, doc) if doc.doctype == "Purchase Order" else None %}
                 {%- if env %}
+                {%- if env.recoge %}
+                <div class="item-code" style="margin-top:1mm"><span class="k">Entrega:</span> <b>lo recoge {{ env.nombre }}</b> con el proveedor</div>
+                {%- else %}
                 <div class="item-code" style="margin-top:1mm"><span class="k">Enviar a:</span> <b>{{ env.nombre }}</b>{% if env.direccion %} · {{ env.direccion | join(", ") }}{% endif %}</div>
+                {%- endif %}
                 {%- endif %}
             </td>
             <td class="num">{{ cantidad_uom(row.qty, row.uom or row.stock_uom) }}</td>

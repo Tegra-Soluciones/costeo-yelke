@@ -62,6 +62,37 @@ def _talleres_por_material(costeo):
     return out
 
 
+def direcciones_compania(company):
+    """Direcciones de la compañía para «Enviar a»: las ligadas a la compañía que NO son
+    también de un proveedor o cliente (en los datos hay direcciones de terceros ligadas
+    a la compañía), con la principal de la compañía primero."""
+    if not company:
+        return []
+    from frappe.contacts.doctype.address.address import get_company_address
+
+    from costeo_yelke.api.entregas_taller import _direccion_texto
+
+    filas = frappe.db.sql("""
+        select a.name from tabAddress a
+        join `tabDynamic Link` d on d.parent = a.name and d.parenttype = 'Address'
+            and d.link_doctype = 'Company' and d.link_name = %s
+        where ifnull(a.disabled, 0) = 0
+          and not exists (select 1 from `tabDynamic Link` o where o.parent = a.name and o.parenttype = 'Address'
+                          and o.link_doctype in ('Supplier', 'Customer'))
+        order by a.is_shipping_address desc, a.is_primary_address desc, a.creation""", company, pluck=True)
+    principal = get_company_address(company).get("company_address")
+    if principal and principal in filas:
+        filas.remove(principal)
+        filas.insert(0, principal)
+    out, vistos = [], set()
+    for n in filas:
+        texto = _direccion_texto(n)
+        if texto and texto not in vistos:
+            vistos.add(texto)
+            out.append({"name": n, "texto": texto})
+    return out
+
+
 def sugerencia_envio(doc):
     """Talleres a los que puede ir el material de esta OC, con sus direcciones, y por
     material (``por_item``) los talleres que lo usan; ``sugerido`` por material = el
@@ -85,6 +116,9 @@ def sugerencia_envio(doc):
             talleres[it.enviar_a_taller] = []
     return {
         "por_item": por_item,
+        # La propia compañía de la orden (la del proyecto) y sus direcciones: la única
+        # compañía que se puede elegir como destino.
+        "compania": {"name": doc.get("company"), "direcciones": direcciones_compania(doc.get("company"))},
         "talleres": [{
             "supplier": s,
             "supplier_name": frappe.db.get_value("Supplier", s, "supplier_name") or s,
@@ -116,18 +150,31 @@ def prellenar_envio(doc, method=None):
             it.enviar_a_direccion = dirs.get(taller)[0]["name"] if dirs.get(taller) else None
 
 
-def aplicar_envio_renglon(doc, row, taller, direccion):
-    """Fija «Enviar a» en un renglón (sin guardar). ``taller`` vacío = se manda a Yelke."""
+def aplicar_envio_renglon(doc, row, taller, direccion, compania=0, recoge=0):
+    """Fija «Enviar a» en un renglón (sin guardar). ``compania`` = va a la compañía de
+    la orden (la del proyecto, la única permitida), y ``recoge`` = la compañía va por
+    él con el proveedor. Sin taller ni compañía = sin indicar."""
+    from frappe.utils import cint
+
     taller = (taller or "").strip() or None
     direccion = (direccion or "").strip() or None
+    compania = cint(compania) and not taller
+    recoge = cint(recoge) if compania else 0
     if taller and not frappe.db.exists("Supplier", taller):
         frappe.throw(_("El taller {0} no existe.").format(taller))
-    if not taller:
-        direccion = None
-    elif direccion and direccion not in [d["name"] for d in direcciones_destino(doc.name, taller)]:
-        frappe.throw(_("La dirección {0} no es del taller {1}.").format(direccion, taller))
+    if taller:
+        validas = [d["name"] for d in direcciones_destino(doc.name, taller)]
+    elif compania and not recoge:
+        validas = [d["name"] for d in direcciones_compania(doc.get("company"))]
+    else:
+        validas, direccion = [], None
+    if direccion and direccion not in validas:
+        frappe.throw(_("La dirección {0} no es del destino elegido.").format(direccion))
     row.enviar_a_taller = taller
     row.enviar_a_direccion = direccion
+    if row.meta.has_field("enviar_a_compania"):
+        row.enviar_a_compania = 1 if compania else 0
+        row.recoge_compania = recoge
 
 
 def aplicar_envio(doc, taller, direccion):
@@ -137,24 +184,28 @@ def aplicar_envio(doc, taller, direccion):
 
 
 def envio_renglon(row, doc=None):
-    """Método jinja: taller y dirección de «Enviar a» de un renglón, para imprimirlo
-    debajo del material. ``{"nombre", "direccion"}``; None si el renglón no lo trae.
-    Si otro renglón de la orden sí va a un taller, el vacío dice «Yelke»."""
-    taller = row.get("enviar_a_taller") if hasattr(row, "get") else None
-    if not taller:
-        if doc is not None and any(r.get("enviar_a_taller") for r in (doc.get("items") or [])):
-            return {"nombre": "Yelke (nuestro almacén)", "direccion": []}
+    """Método jinja: «Enviar a» de un renglón, para imprimirlo debajo del material.
+    ``{"nombre", "direccion", "recoge"}``; None si el renglón no lo indica."""
+    if not hasattr(row, "get"):
         return None
     from costeo_yelke.api.impresion import direccion_lineas
 
-    return {"nombre": frappe.db.get_value("Supplier", taller, "supplier_name") or taller,
-            "direccion": direccion_lineas(row.get("enviar_a_direccion"))}
+    taller = row.get("enviar_a_taller")
+    if taller:
+        return {"nombre": frappe.db.get_value("Supplier", taller, "supplier_name") or taller,
+                "direccion": direccion_lineas(row.get("enviar_a_direccion")), "recoge": False}
+    if row.get("enviar_a_compania"):
+        compania = (doc.get("company") if doc is not None else None) or ""
+        if row.get("recoge_compania"):
+            return {"nombre": compania, "direccion": [], "recoge": True}
+        return {"nombre": compania, "direccion": direccion_lineas(row.get("enviar_a_direccion")), "recoge": False}
+    return None
 
 
 def envio_impresion(doc):
     """«Enviar a» del ENCABEZADO (órdenes de antes del patch v0_2_89), o None. Ya no se
     usa cuando los renglones traen el suyo."""
-    if any(r.get("enviar_a_taller") for r in (doc.get("items") or [])):
+    if any(r.get("enviar_a_taller") or r.get("enviar_a_compania") for r in (doc.get("items") or [])):
         return None
     taller = doc.get("enviar_a_taller")
     if not taller:

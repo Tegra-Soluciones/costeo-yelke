@@ -148,16 +148,21 @@
               <div v-if="doc.envio_taller && !agrupaPiezas" class="mt-1 font-sans flex flex-wrap items-center gap-1.5">
                 <span class="text-[11px] text-ink-light">Enviar a</span>
                 <template v-if="!isValidated">
-                  <select v-model="it.enviar_a_taller" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[14rem]" @change="it.enviar_a_direccion = (tallerDe(it.enviar_a_taller)?.direcciones?.[0]?.name) || ''">
-                    <option value="">Yelke (nuestro almacén)</option>
+                  <select :value="destinoDe(it)" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[14rem]" @change="ponerDestino(it, $event.target.value)">
+                    <option value="">— Sin indicar —</option>
+                    <option v-if="doc.envio_taller.compania?.name" value="__compania__">{{ doc.envio_taller.compania.name }} (nuestra compañía)</option>
                     <option v-for="t in doc.envio_taller.talleres" :key="t.supplier" :value="t.supplier">{{ t.supplier_name }}{{ usaMaterial(it, t.supplier) ? ' (usa este material)' : '' }}</option>
                   </select>
-                  <select v-if="it.enviar_a_taller && (tallerDe(it.enviar_a_taller)?.direcciones || []).length > 1" v-model="it.enviar_a_direccion" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[16rem]">
+                  <label v-if="it.enviar_a_compania" class="flex items-center gap-1 text-[11px] text-ink-muted">
+                    <input v-model="it.recoge_compania" type="checkbox" :true-value="1" :false-value="0" @change="it.recoge_compania && (it.enviar_a_direccion = '')" />
+                    Nosotros vamos por él
+                  </label>
+                  <select v-if="direccionesDe(it).length > 1" v-model="it.enviar_a_direccion" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[16rem]">
                     <option value="">— Sin dirección —</option>
-                    <option v-for="d in tallerDe(it.enviar_a_taller)?.direcciones || []" :key="d.name" :value="d.name">{{ d.texto }}</option>
+                    <option v-for="d in direccionesDe(it)" :key="d.name" :value="d.name">{{ d.texto }}</option>
                   </select>
                 </template>
-                <span v-else class="text-[11px] text-ink-muted">{{ tallerDe(it.enviar_a_taller)?.supplier_name || it.enviar_a_taller || 'Yelke (nuestro almacén)' }}</span>
+                <span v-else class="text-[11px] text-ink-muted">{{ textoDestino(it) }}</span>
               </div>
             </td>
             <td class="py-1.5 pr-2"><input v-if="!isValidated && editableQty && !agrupaPiezas" v-model.number="it.qty" type="number" min="0" class="field-input text-right" /><span v-else class="block text-right">{{ it.qty }}</span></td>
@@ -357,6 +362,25 @@ watch(() => props.form.currency, (nueva, vieja) => {
 const isValidated = computed(() => Number(props.doc.docstatus) === 1);
 const tallerDe = (supplier) =>
   (props.doc.envio_taller?.talleres || []).find((t) => t.supplier === supplier) || null;
+// «Enviar a» por renglón: un taller, la propia compañía de la orden (la del proyecto,
+// la única que se ofrece) o sin indicar. Con la compañía, «Nosotros vamos por él».
+const destinoDe = (it) => (it.enviar_a_taller ? it.enviar_a_taller : (Number(it.enviar_a_compania) ? "__compania__" : ""));
+const direccionesDe = (it) => {
+  if (it.enviar_a_taller) return tallerDe(it.enviar_a_taller)?.direcciones || [];
+  if (Number(it.enviar_a_compania) && !Number(it.recoge_compania)) return props.doc.envio_taller?.compania?.direcciones || [];
+  return [];
+};
+function ponerDestino(it, valor) {
+  it.enviar_a_taller = valor && valor !== "__compania__" ? valor : "";
+  it.enviar_a_compania = valor === "__compania__" ? 1 : 0;
+  if (!it.enviar_a_compania) it.recoge_compania = 0;
+  it.enviar_a_direccion = direccionesDe(it)[0]?.name || "";
+}
+const textoDestino = (it) => {
+  if (it.enviar_a_taller) return tallerDe(it.enviar_a_taller)?.supplier_name || it.enviar_a_taller;
+  if (Number(it.enviar_a_compania)) return `${props.doc.envio_taller?.compania?.name || "Nuestra compañía"}${Number(it.recoge_compania) ? " · nosotros vamos por él" : ""}`;
+  return "— Sin indicar —";
+};
 const usaMaterial = (it, supplier) =>
   ((props.doc.envio_taller?.por_item || {})[it.item_code]?.talleres || []).includes(supplier);
 // Importe del renglón: el agrupado por piezas trae la suma de sus piezas (_importe).
