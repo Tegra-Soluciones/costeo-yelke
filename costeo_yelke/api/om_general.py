@@ -85,6 +85,17 @@ def _desglose_ov(doc, sales_order):
     return desglose_de_ov(sales_order, generos)
 
 
+def ordenar_por_genero(filas):
+    """Caballero primero, luego Dama, luego cualquier otro género y al final las filas
+    sin género. Orden estable: dentro de cada género se respeta el orden de captura
+    (las tallas del producto base y después las tallas extra de sus variantes)."""
+    orden = {"caballero": 0, "dama": 1}
+    def clave(f):
+        g = (f.get("genero") or "").strip().lower()
+        return orden.get(g, 2 if g else 3)
+    return sorted(filas, key=clave)
+
+
 def tallas_de_producto(doc, base, qty_ov=None, desglose=None):
     """Tallas heredadas del costeo para el producto base y sus variantes: lo que el
     costeo trae desglosado por talla, y el resto de cada producto como un renglón
@@ -136,7 +147,7 @@ def tallas_de_producto(doc, base, qty_ov=None, desglose=None):
             # Sin renglón de resto, el redondeo al prorratear no puede cambiar el
             # total de la OV: la diferencia se absorbe en el último desglose.
             filas[-1]["cantidad"] = round(filas[-1]["cantidad"] + resto, 2)
-    return filas
+    return ordenar_por_genero(filas)
 
 
 def tallas_por_lote_de_producto(doc, base, qty_ov=None):
@@ -169,7 +180,7 @@ def tallas_por_lote_de_producto(doc, base, qty_ov=None):
         if filas:
             out.append({"lote_ref": ref,
                         "schedule_date": str(fechas.get(ref)) if fechas.get(ref) else None,
-                        "tallas": filas, "total": sum(f["cantidad"] for f in filas)})
+                        "tallas": ordenar_por_genero(filas), "total": sum(f["cantidad"] for f in filas)})
     return out
 
 
