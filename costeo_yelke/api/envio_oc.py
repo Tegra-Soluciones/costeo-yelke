@@ -1,7 +1,7 @@
-"""«Enviar a» en la orden de compra de materia prima.
+"""«Enviar a» en la orden de compra de materia prima, POR RENGLÓN (patch v0_2_89).
 
-El proveedor puede mandar el material directo al taller que lo va a usar (un envío
-menos). Es solo una indicación impresa en la OC: en el sistema la compra entra al
+El proveedor puede mandar cada material directo al taller que lo va a usar (un envío
+menos), y cada material puede ir a un taller distinto. Es solo una indicación impresa en la OC: en el sistema la compra entra al
 almacén de Yelke y de ahí se manda al taller como siempre (recibo + envío al taller).
 
 La sugerencia sale del flujo del costeo: el taller de cada encargo de maquila
@@ -63,24 +63,28 @@ def _talleres_por_material(costeo):
 
 
 def sugerencia_envio(doc):
-    """Talleres a los que puede ir el material de esta OC, con sus direcciones.
-    ``sugerido`` = el único taller que recibe todo el material de la OC (si hay uno)."""
+    """Talleres a los que puede ir el material de esta OC, con sus direcciones, y por
+    material (``por_item``) los talleres que lo usan; ``sugerido`` por material = el
+    único taller que lo usa (si hay uno)."""
     costeo = doc.get("costeo")
     if doc.get("is_subcontracted") or not costeo:
         return None
     por_material = _talleres_por_material(costeo)
     talleres = {}
+    por_item = {}
     for it in doc.get("items") or []:
-        for s in por_material.get(it.item_code, []):
+        usan = por_material.get(it.item_code, [])
+        por_item[it.item_code] = {"talleres": usan, "sugerido": usan[0] if len(usan) == 1 else None}
+        for s in usan:
             talleres.setdefault(s, []).append(it.item_name or it.item_code)
-    actual = doc.get("enviar_a_taller")
-    if actual and actual not in talleres:
-        talleres[actual] = []
-    codigos = {it.item_code for it in doc.get("items") or []}
-    cubren_todo = [s for s, mats in talleres.items()
-                   if all(s in por_material.get(c, []) for c in codigos)]
+    # Cualquier taller del costeo puede elegirse en cualquier renglón (y los ya elegidos).
+    for s in {x for v in por_material.values() for x in v}:
+        talleres.setdefault(s, [])
+    for it in doc.get("items") or []:
+        if it.get("enviar_a_taller") and it.enviar_a_taller not in talleres:
+            talleres[it.enviar_a_taller] = []
     return {
-        "sugerido": cubren_todo[0] if len(cubren_todo) == 1 else None,
+        "por_item": por_item,
         "talleres": [{
             "supplier": s,
             "supplier_name": frappe.db.get_value("Supplier", s, "supplier_name") or s,
@@ -91,25 +95,29 @@ def sugerencia_envio(doc):
 
 
 def prellenar_envio(doc, method=None):
-    """before_insert de Purchase Order: la OC de materia prima nace con el taller
-    sugerido (si todo su material va a uno solo) y su dirección de envío. Se puede
-    cambiar o dejar vacío (se manda a Yelke)."""
-    if doc.get("enviar_a_taller") or not doc.meta.has_field("enviar_a_taller"):
+    """before_insert de Purchase Order: cada renglón de materia prima nace con el
+    taller que usa ese material (si lo usa uno solo) y su dirección. Se puede cambiar
+    o dejar vacío (se manda a Yelke)."""
+    items = doc.get("items") or []
+    if not items or not items[0].meta.has_field("enviar_a_taller") or any(it.get("enviar_a_taller") for it in items):
         return
     try:
         sug = sugerencia_envio(doc)
     except Exception:
         # Es solo una sugerencia: nunca impide crear la orden.
         return
-    if not sug or not sug["sugerido"]:
+    if not sug:
         return
-    doc.enviar_a_taller = sug["sugerido"]
-    taller = next(t for t in sug["talleres"] if t["supplier"] == sug["sugerido"])
-    doc.enviar_a_direccion = taller["direcciones"][0]["name"] if taller["direcciones"] else None
+    dirs = {t["supplier"]: t["direcciones"] for t in sug["talleres"]}
+    for it in items:
+        taller = (sug["por_item"].get(it.item_code) or {}).get("sugerido")
+        if taller:
+            it.enviar_a_taller = taller
+            it.enviar_a_direccion = dirs.get(taller)[0]["name"] if dirs.get(taller) else None
 
 
-def aplicar_envio(doc, taller, direccion):
-    """Fija «Enviar a» en la OC (sin guardar). ``taller`` vacío = se manda a Yelke."""
+def aplicar_envio_renglon(doc, row, taller, direccion):
+    """Fija «Enviar a» en un renglón (sin guardar). ``taller`` vacío = se manda a Yelke."""
     taller = (taller or "").strip() or None
     direccion = (direccion or "").strip() or None
     if taller and not frappe.db.exists("Supplier", taller):
@@ -118,12 +126,36 @@ def aplicar_envio(doc, taller, direccion):
         direccion = None
     elif direccion and direccion not in [d["name"] for d in direcciones_destino(doc.name, taller)]:
         frappe.throw(_("La dirección {0} no es del taller {1}.").format(direccion, taller))
-    doc.enviar_a_taller = taller
-    doc.enviar_a_direccion = direccion
+    row.enviar_a_taller = taller
+    row.enviar_a_direccion = direccion
+
+
+def aplicar_envio(doc, taller, direccion):
+    """Compatibilidad: un mismo «Enviar a» para todos los renglones."""
+    for row in doc.get("items") or []:
+        aplicar_envio_renglon(doc, row, taller, direccion)
+
+
+def envio_renglon(row, doc=None):
+    """Método jinja: taller y dirección de «Enviar a» de un renglón, para imprimirlo
+    debajo del material. ``{"nombre", "direccion"}``; None si el renglón no lo trae.
+    Si otro renglón de la orden sí va a un taller, el vacío dice «Yelke»."""
+    taller = row.get("enviar_a_taller") if hasattr(row, "get") else None
+    if not taller:
+        if doc is not None and any(r.get("enviar_a_taller") for r in (doc.get("items") or [])):
+            return {"nombre": "Yelke (nuestro almacén)", "direccion": []}
+        return None
+    from costeo_yelke.api.impresion import direccion_lineas
+
+    return {"nombre": frappe.db.get_value("Supplier", taller, "supplier_name") or taller,
+            "direccion": direccion_lineas(row.get("enviar_a_direccion"))}
 
 
 def envio_impresion(doc):
-    """Taller y dirección de «Enviar a» para el formato impreso, o None."""
+    """«Enviar a» del ENCABEZADO (órdenes de antes del patch v0_2_89), o None. Ya no se
+    usa cuando los renglones traen el suyo."""
+    if any(r.get("enviar_a_taller") for r in (doc.get("items") or [])):
+        return None
     taller = doc.get("enviar_a_taller")
     if not taller:
         return None

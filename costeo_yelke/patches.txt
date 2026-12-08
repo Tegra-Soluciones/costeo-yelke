@@ -111,3 +111,4 @@ costeo_yelke.patches.v0_2_85.imagenes_ligadas_copias
 costeo_yelke.patches.v0_2_86.completado_al_cobrar
 costeo_yelke.patches.v0_2_87.verificacion_dos_pasos
 costeo_yelke.patches.v0_2_88.udm_kit_y_par
+costeo_yelke.patches.v0_2_89.enviar_a_por_renglon

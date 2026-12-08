@@ -6689,11 +6689,12 @@ def mr_crear_oc(mr: str, items=None, schedule_date=None, lote_ref: str = None) -
     from costeo_yelke.api.envio_oc import prellenar_envio
     for po_name in pos:
         po = frappe.get_doc("Purchase Order", po_name)
-        if po.docstatus == 0 and not po.get("enviar_a_taller") and po.meta.has_field("enviar_a_taller"):
-            prellenar_envio(po)
-            if po.get("enviar_a_taller"):
-                po.db_set({"enviar_a_taller": po.enviar_a_taller,
-                           "enviar_a_direccion": po.get("enviar_a_direccion")}, update_modified=False)
+        if po.docstatus == 0:
+            prellenar_envio(po)  # por renglón; no toca renglones que ya traen su taller
+            for it in po.items:
+                if it.get("enviar_a_taller"):
+                    it.db_set({"enviar_a_taller": it.enviar_a_taller,
+                               "enviar_a_direccion": it.get("enviar_a_direccion")}, update_modified=False)
 
     _aplicar_precios_oc(pos)
 
@@ -11576,6 +11577,9 @@ def get_documento_compra(doctype: str, name: str) -> dict:
             "prendas": flt(it.get("prendas")) or 0.0,
             "producto_terminado": it.get("producto_terminado") or "",
             "amount": flt(it.get("amount")),
+            # «Enviar a» por renglón (api/envio_oc.py, informativo).
+            "enviar_a_taller": it.get("enviar_a_taller") or "",
+            "enviar_a_direccion": it.get("enviar_a_direccion") or "",
         })
 
     return {
@@ -11724,8 +11728,10 @@ def guardar_documento_compra(doctype: str, name: str, schedule_date=None, valid_
         if meta.get_field("terms"):
             doc.terms = resolver_terminos(tc_name)
 
-    # «Enviar a» (api/envio_oc.py): None = no se tocó; vacío = se manda a Yelke.
-    if doctype == "Purchase Order" and enviar_a_taller is not None and meta.has_field("enviar_a_taller"):
+    # «Enviar a» por renglón (api/envio_oc.py): viene en cada renglón de ``items``;
+    # la llave ausente = no se tocó, vacío = se manda a Yelke. Abajo, en el ciclo
+    # de renglones. Los parámetros del encabezado quedan por compatibilidad.
+    if doctype == "Purchase Order" and enviar_a_taller is not None and not items:
         from costeo_yelke.api.envio_oc import aplicar_envio
 
         aplicar_envio(doc, enviar_a_taller, enviar_a_direccion)
@@ -11749,6 +11755,10 @@ def guardar_documento_compra(doctype: str, name: str, schedule_date=None, valid_
             r = by_name.get(it.name)
             if not r:
                 continue
+            if doctype == "Purchase Order" and "enviar_a_taller" in r and it.meta.has_field("enviar_a_taller"):
+                from costeo_yelke.api.envio_oc import aplicar_envio_renglon
+
+                aplicar_envio_renglon(doc, it, r.get("enviar_a_taller"), r.get("enviar_a_direccion"))
             uom_changed = False
             nuevo_uom = r.get("uom")
             qty_navegador = r.get("qty")

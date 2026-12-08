@@ -112,6 +112,8 @@ jinja = {
 		"costeo_yelke.api.om_general.matriz_tallas",
 		# Imágenes de la ficha: en su hoja aparte al armar el PDF con anexos.
 		"costeo_yelke.api.impresion.imagenes_aparte",
+		# Consumo por prenda × tallas del lote, informativo en la OC de materia prima.
+		"costeo_yelke.api.consumo_oc.consumo_de_oc",
 		# Tallas del lote dentro del formato "Encargo a Taller" (la OC de
 		# subcontratación cubre todos los lotes; el encargo es de uno solo).
 		"costeo_yelke.api.tallas_lote.tallas_de_encargo",
@@ -134,6 +136,7 @@ jinja = {
 		"costeo_yelke.api.impresion.envio_por_material",
 		# «Enviar a» (taller) en la orden de compra de materia prima.
 		"costeo_yelke.api.envio_oc.envio_impresion",
+		"costeo_yelke.api.envio_oc.envio_renglon",
 		# "Al terminar, entregar a" en la Orden de Maquila.
 		"costeo_yelke.api.entregas_taller.entregas_impresion",
 		# Reporte final del costeo en PDF (formato "Reporte Final Yelke").

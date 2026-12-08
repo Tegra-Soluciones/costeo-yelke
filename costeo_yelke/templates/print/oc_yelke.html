@@ -523,6 +523,11 @@ html body:last-child .print-format td img { width: auto !important; }
             {% if ns.img %}<td><div class="item-foto">{% if img %}<img src="{{ img }}" alt="">{% endif %}</div></td>{% endif %}
             <td>
                 {{ celda_articulo(row) }}
+                {#- «Enviar a» de este material (api/envio_oc.py), solo informativo. -#}
+                {%- set env = envio_renglon(row, doc) if doc.doctype == "Purchase Order" else None %}
+                {%- if env %}
+                <div class="item-code" style="margin-top:1mm"><span class="k">Enviar a:</span> <b>{{ env.nombre }}</b>{% if env.direccion %} · {{ env.direccion | join(", ") }}{% endif %}</div>
+                {%- endif %}
             </td>
             <td class="num">{{ cantidad_uom(row.qty, row.uom or row.stock_uom) }}</td>
             {% if con_desc %}<td class="num">{{ "{:g}%".format(row.discount_percentage) if row.discount_percentage else "—" }}</td>{% endif %}
@@ -535,3 +540,45 @@ html body:last-child .print-format td img { width: auto !important; }
 </table>
 {%- endmacro -%}
 
+
+
+{#- ── Consumo por prenda (api/consumo_oc.py): SOLO informativo, arriba del desglose de
+    la OC de materia prima. Por material: consumo por prenda del costeo × prendas de
+    cada talla del lote = material por talla, con su total contra lo pedido. ── -#}
+{%- macro consumo_por_prenda(doc) -%}
+{%- set mats = consumo_de_oc(doc) -%}
+{%- if mats %}
+<style>
+.pdf-container .items-table.yk-consumo th, .pdf-container .items-table.yk-consumo td { padding: 1mm 1.3mm !important; font-size: 7.2pt; }
+.pdf-container .items-table.yk-consumo tr.yk-mat td { color: #e65a0b; }
+.pdf-container .items-table.yk-consumo tr.yk-tot td { background: #f4f4f4; border-top: 0.3mm solid #999; }
+.yk-consumo-nota { font-size: 7pt; color: #666; margin: -1mm 0 2mm; }
+</style>
+{{ seccion("Consumo por prenda (informativo)") }}
+<div class="yk-consumo-nota">Consumo del costeo × prendas de cada talla. Solo para revisar; no cambia la orden.</div>
+{%- for m in mats %}
+<table class="items-table yk-consumo" style="page-break-inside:avoid">
+    <thead><tr>
+        <th>{{ m.item_name }}</th>
+        <th class="text-right" style="width:18mm">Por prenda</th>
+        {% for t in m.tallas %}<th class="text-center">{{ t }}</th>{% endfor %}
+        <th class="text-right" style="width:20mm">Total</th>
+    </tr></thead>
+    <tbody>
+    {%- for f in m.filas %}
+        <tr><td><b>{{ f.genero }}</b>{% if f.extra %} · {{ f.extra }}{% endif %} <span class="muted">prendas</span></td><td></td>
+            {% for c in f.prendas %}<td class="text-center">{{ "{:,.0f}".format(c) if c else "" }}</td>{% endfor %}
+            <td class="num">{{ "{:,.0f}".format(f.total_prendas) }}</td></tr>
+        <tr class="yk-mat"><td style="padding-left:4mm !important">× consumo = material</td><td class="num">{{ cantidad_uom(f.consumo, m.uom) }}</td>
+            {% for c in f.material %}<td class="text-center">{{ "{:,.2f}".format(c).rstrip("0").rstrip(".") if c else "" }}</td>{% endfor %}
+            <td class="num"><b>{{ cantidad_uom(f.total_material, m.uom) }}</b></td></tr>
+    {%- endfor %}
+        <tr class="yk-tot"><td colspan="{{ (m.tallas | length) + 2 }}" class="text-right">
+            {{ "{:,.0f}".format(m.total_prendas) }} prendas · material requerido <b>{{ cantidad_uom(m.total, m.uom) }}</b>
+            · pedido en esta orden <b>{{ cantidad_uom(m.pedido, m.pedido_uom) }}</b></td>
+            <td class="num"><b>{% if m.diferencia | abs < 0.01 %}cuadra{% else %}{{ ("+" if m.diferencia > 0 else "") ~ cantidad_uom(m.diferencia, m.pedido_uom) }}{% endif %}</b></td></tr>
+    </tbody>
+</table>
+{%- endfor %}
+{%- endif %}
+{%- endmacro -%}
