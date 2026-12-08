@@ -12,7 +12,8 @@
         <a v-if="deskRoute" class="doc-action" :href="`/app/${deskRoute}/${doc.name}`" target="_blank"><svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>ERPNext</a>
       </div>
 
-      <div class="grid grid-cols-2 gap-3">
+      <!-- La OC de materia prima se abre en el panel ancho: sus datos en 4 columnas. -->
+      <div class="grid gap-3" :class="doc.envio_taller ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2'">
         <div v-if="doc.supplier">
           <label class="field-label">Proveedor</label>
           <LinkInput
@@ -127,35 +128,33 @@
 
       <!-- Consumo por prenda × tallas del lote (api/consumo_oc.py): dato INTERNO para
            revisar que lo pedido cuadre con el costeo. No se imprime ni cambia la orden. -->
-      <details v-if="(doc.consumo || []).length" open class="mt-3 rounded-lg border border-surface-border bg-surface-raised/40 px-3 py-2">
-        <summary class="cursor-pointer text-[12px] font-semibold text-ink-muted select-none">Consumo por prenda <span class="font-normal text-ink-light">· informativo, no se imprime</span></summary>
-        <div v-for="m in doc.consumo" :key="m.item_code" class="mt-2.5 overflow-x-auto">
-          <div class="flex items-baseline justify-between gap-2 text-[12px]">
-            <span class="font-medium text-ink">{{ m.item_name }}</span>
-            <span class="tabular-nums" :class="Math.abs(m.diferencia) < 0.01 ? 'text-green-700' : 'text-amber-700'">
-              requerido {{ num(m.total) }} {{ m.uom }} · pedido {{ num(m.pedido) }} {{ m.pedido_uom }} ·
-              {{ Math.abs(m.diferencia) < 0.01 ? 'cuadra' : `${m.diferencia > 0 ? '+' : ''}${num(m.diferencia)}` }}
-            </span>
+      <details v-if="(doc.consumo || []).length" open class="mt-4 border-t border-surface-border pt-2">
+        <summary class="cursor-pointer text-[12px] text-ink-muted select-none">Consumo por prenda <span class="text-ink-light">· informativo, no se imprime</span></summary>
+        <div v-for="m in doc.consumo" :key="m.item_code" class="mt-3 overflow-x-auto">
+          <div class="flex items-baseline justify-between gap-3 text-[12px] text-ink-muted">
+            <span class="text-ink">{{ m.item_name }}</span>
+            <span class="tabular-nums">requerido {{ num(m.total) }} {{ m.uom }} · pedido {{ num(m.pedido) }} {{ m.pedido_uom }} · {{ Math.abs(m.diferencia) < 0.01 ? 'cuadra' : `diferencia ${m.diferencia > 0 ? '+' : ''}${num(m.diferencia)}` }}</span>
           </div>
-          <table class="w-full text-[11.5px] mt-1 tabular-nums">
-            <thead><tr class="text-ink-light border-b border-surface-border">
-              <th class="py-1 text-left font-medium"></th><th class="py-1 text-right font-medium">Por prenda</th>
-              <th v-for="t in m.tallas" :key="t" class="py-1 text-center font-medium">{{ t }}</th>
-              <th class="py-1 text-right font-medium">Total</th>
+          <table class="w-full text-[11.5px] mt-1 tabular-nums text-ink-muted">
+            <thead><tr class="text-ink-light">
+              <th class="py-1 text-left font-normal"></th>
+              <th class="py-1 text-right font-normal pr-3">Por prenda</th>
+              <th v-for="t in m.tallas" :key="t" class="py-1 text-right font-normal">{{ t }}</th>
+              <th class="py-1 text-right font-normal">Total</th>
             </tr></thead>
             <tbody>
               <template v-for="(f, i) in m.filas" :key="i">
-                <tr>
-                  <td class="py-0.5 pr-2 whitespace-nowrap"><b>{{ f.genero }}</b><span v-if="f.extra" class="text-ink-light"> · {{ f.extra }}</span> <span class="text-ink-light">prendas</span></td>
-                  <td></td>
-                  <td v-for="(c, j) in f.prendas" :key="j" class="py-0.5 text-center">{{ c ? num(c) : '' }}</td>
+                <tr class="border-t border-surface-border/60">
+                  <td class="py-0.5 pr-2 whitespace-nowrap text-ink">{{ f.genero }}<span v-if="f.extra"> · {{ f.extra }}</span></td>
+                  <td class="py-0.5 pr-3 text-right text-ink-light">prendas</td>
+                  <td v-for="(c, j) in f.prendas" :key="j" class="py-0.5 text-right">{{ c ? num(c) : '' }}</td>
                   <td class="py-0.5 text-right">{{ num(f.total_prendas) }}</td>
                 </tr>
-                <tr class="text-brand-700 border-b border-surface-border/60">
-                  <td class="py-0.5 pl-3 pr-2 whitespace-nowrap">× consumo = material</td>
-                  <td class="py-0.5 text-right whitespace-nowrap">{{ num(f.consumo) }} {{ m.uom }}</td>
-                  <td v-for="(c, j) in f.material" :key="j" class="py-0.5 text-center">{{ c ? num(c) : '' }}</td>
-                  <td class="py-0.5 text-right font-semibold whitespace-nowrap">{{ num(f.total_material) }} {{ m.uom }}</td>
+                <tr>
+                  <td></td>
+                  <td class="py-0.5 pr-3 text-right whitespace-nowrap">× {{ num(f.consumo) }} {{ m.uom }}</td>
+                  <td v-for="(c, j) in f.material" :key="j" class="py-0.5 text-right">{{ c ? num(c) : '' }}</td>
+                  <td class="py-0.5 text-right text-ink whitespace-nowrap">{{ num(f.total_material) }} {{ m.uom }}</td>
                 </tr>
               </template>
             </tbody>
@@ -203,8 +202,8 @@
                imprime en la orden; en el sistema entra a tu almacén como siempre. -->
           <tr v-if="conEnvio" class="border-b border-surface-border/60">
             <td :colspan="colsTabla" class="pb-2.5 pt-0.5">
-              <div class="rounded-lg bg-surface-raised/50 border border-surface-border/70 px-2.5 py-2 space-y-1.5">
-                <template v-if="!isValidated">
+              <div class="rounded-lg bg-surface-raised/50 border border-surface-border/70 px-2.5 py-2">
+                <div v-if="!isValidated" class="grid grid-cols-1 lg:grid-cols-3 gap-2">
                   <div>
                     <label class="block text-[10.5px] font-medium uppercase tracking-wide text-ink-light mb-0.5">Enviar a</label>
                     <select :value="destinoDe(it)" class="field-input !py-1 !text-[12px] w-full" @change="ponerDestino(it, $event.target.value)">
@@ -232,7 +231,7 @@
                       >{{ f.etiqueta }}</button>
                     </div>
                   </div>
-                </template>
+                </div>
                 <div v-else class="text-[12px] text-ink-muted">
                   <span class="text-ink-light">Enviar a:</span> {{ textoDestino(it) }}
                   <template v-if="it.enviar_a_direccion"> · {{ (direccionesDe(it).find((d) => d.name === it.enviar_a_direccion)?.texto || '').replace(/\n/g, ' · ') }}</template>

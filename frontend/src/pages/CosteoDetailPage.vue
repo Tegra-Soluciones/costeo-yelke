@@ -3263,6 +3263,7 @@
         :pasos="pasosPanelProv" :paso-actual="panelProv.tab"
         :acciones="accionesPanelProv" :ocupado="advancing"
         :solo-lectura="panelProvSoloLectura"
+        :ancho="panelProv.tab === 'oc' ? 'min(1180px, 94vw)' : '560px'"
         @cerrar="cerrarPanelProveedor" @ir-paso="irPasoProveedor"
       >
         <template #pill><Pill :estado="pillPanelProv.estado" :texto="pillPanelProv.texto" /></template>

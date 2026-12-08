@@ -24,7 +24,8 @@
     ></div>
     <aside
       ref="caja" tabindex="-1"
-      class="fixed top-0 right-0 h-full w-full max-w-[560px] bg-white z-50 shadow-2xl border-l border-surface-border flex flex-col transition-transform duration-200 focus:outline-none"
+      class="fixed top-0 right-0 h-full w-full bg-white z-50 shadow-2xl border-l border-surface-border flex flex-col transition-[transform,max-width] duration-200 focus:outline-none"
+      :style="{ maxWidth: ancho }"
       :class="abierto ? 'translate-x-0' : 'translate-x-full'"
       role="dialog" :aria-hidden="!abierto"
       @keydown.esc="emit('cerrar')"
@@ -98,6 +99,9 @@ const props = defineProps({
   ocupado: { type: Boolean, default: false },
   // Texto tipo "La captura la hace Facturas": se muestra en lugar de los botones.
   soloLectura: { type: String, default: "" },
+  // Ancho máximo del panel (CSS). Los documentos con mucha información (la orden
+  // de compra con envío por material y consumo por prenda) piden uno mayor.
+  ancho: { type: String, default: "560px" },
 });
 const emit = defineEmits(["cerrar", "ir-paso"]);
 
