@@ -96,6 +96,61 @@ def ordenar_por_genero(filas):
     return sorted(filas, key=clave)
 
 
+_ORDEN_LETRAS = {t: i for i, t in enumerate(
+    ["XXXS", "XXS", "XS", "CH", "S", "M", "MD", "G", "L", "EG", "XL", "XXL", "2XL", "XXXL", "3XL", "4XL", "5XL", "6XL", "7XL", "8XL"])}
+_ORDEN_LETRAS["2XL"] = _ORDEN_LETRAS["XXL"]
+_ORDEN_LETRAS["XXXL"] = _ORDEN_LETRAS["3XL"]
+
+
+def _clave_talla(talla, i):
+    """Orden de columnas: tallas de letra (XS, S, M… 3XL), luego numéricas de menor a
+    mayor, y al final cualquier otra en el orden en que apareció."""
+    t = (talla or "").strip().upper()
+    if t in _ORDEN_LETRAS:
+        return (0, _ORDEN_LETRAS[t], i)
+    try:
+        return (1, float(t), i)
+    except ValueError:
+        return (2, 0, i)
+
+
+def matriz_tallas(filas_o_lotes):
+    """Desglose de tallas en forma de tabla para la impresión: columnas = tallas,
+    renglones = género (Caballero, Dama…), celda = cantidad.
+
+    Recibe la lista de tallas (tallas_de_producto) o la lista de lotes
+    (tallas_por_lote_de_producto). Devuelve
+    ``{"tallas": [...], "bloques": [{"lote_ref", "schedule_date", "filas": [{"genero", "cantidades", "total"}], "total"}], "totales": [...], "total": n}``;
+    sin lotes hay un solo bloque con lote_ref vacío. Las columnas son las mismas para
+    todos los lotes."""
+    datos = filas_o_lotes or []
+    if datos and "tallas" in datos[0]:
+        lotes = datos
+    else:
+        lotes = [{"lote_ref": "", "schedule_date": None, "tallas": datos}]
+    vistas = []
+    for l in lotes:
+        for f in l.get("tallas") or []:
+            t = f.get("talla") or "—"
+            if t not in vistas:
+                vistas.append(t)
+    columnas = [t for _, t in sorted((_clave_talla(t, i), t) for i, t in enumerate(vistas))]
+    bloques = []
+    for l in lotes:
+        por_gen = {}
+        for f in ordenar_por_genero(l.get("tallas") or []):
+            g = f.get("genero") or "—"
+            celdas = por_gen.setdefault(g, {})
+            t = f.get("talla") or "—"
+            celdas[t] = celdas.get(t, 0) + flt(f.get("cantidad"))
+        filas = [{"genero": g, "cantidades": [c.get(t) for t in columnas], "total": sum(c.values())}
+                 for g, c in por_gen.items()]
+        bloques.append({"lote_ref": l.get("lote_ref") or "", "schedule_date": l.get("schedule_date"),
+                        "filas": filas, "total": sum(f["total"] for f in filas)})
+    totales = [sum((f["cantidades"][i] or 0) for b in bloques for f in b["filas"]) for i in range(len(columnas))]
+    return {"tallas": columnas, "bloques": bloques, "totales": totales, "total": sum(totales)}
+
+
 def tallas_de_producto(doc, base, qty_ov=None, desglose=None):
     """Tallas heredadas del costeo para el producto base y sus variantes: lo que el
     costeo trae desglosado por talla, y el resto de cada producto como un renglón

@@ -24,6 +24,9 @@
 .pdf-container .items-table.yk-tejido tr.yk-tj-head td { font-weight: 600; background: #f4f4f4; }
 .pdf-container .items-table.yk-tejido td.yk-tj-b { background: #e0f2fe !important; }
 .pdf-container .items-table.yk-solicitud { margin-bottom: 2mm; }
+/* Tallas en tabla: columnas angostas, total resaltado. */
+.pdf-container .items-table.yk-matriz th, .pdf-container .items-table.yk-matriz td { padding: 1.2mm 1.4mm !important; }
+.pdf-container .items-table.yk-matriz tr.yk-matriz-total td { background: #f4f4f4; border-top: 0.3mm solid #999; }
 .pdf-container .yk-anexos .k { color: #e65a0b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; font-size: 6.5pt; margin-right: 1.5mm; }
 </style>
 {%- endmacro -%}
@@ -75,34 +78,28 @@
     </table>
     {%- endif %}
 
-    {#- Con reparto por lote (api/tallas_lote.py) las tallas se agrupan por lote de
-        entrega, con su fecha y su subtotal, para que el taller vea en qué tanda le
-        toca cada talla. Sin reparto -- producto sin tallas en la OV, o costeo de
-        antes -- sale el desglose completo de siempre. -#}
-    {%- if r.tallas_lotes %}
-    {{ oc.seccion("Tallas por lote") }}
-    <table class="items-table">
-        <thead><tr><th>Producto</th><th style="width:30mm">Género</th><th style="width:24mm">Talla</th><th class="text-right" style="width:26mm">Cantidad</th></tr></thead>
+    {#- Tallas en forma de tabla: una columna por talla y un renglón por género
+        (Caballero, luego Dama), con la cantidad en cada celda. Con reparto por lote
+        (api/tallas_lote.py) cada lote es un bloque con su fecha y su total; sin
+        reparto, un solo bloque con el desglose completo. Datos: om_general.matriz_tallas. -#}
+    {%- if r.tallas_lotes or r.tallas %}
+    {%- set mt = matriz_tallas(r.tallas_lotes or r.tallas) %}
+    {{ oc.seccion("Tallas por lote" if r.tallas_lotes else "Tallas") }}
+    <table class="items-table yk-matriz">
+        <thead><tr><th style="width:26mm">Género</th>{% for t in mt.tallas %}<th class="text-center">{{ t }}</th>{% endfor %}<th class="text-right" style="width:20mm">Total</th></tr></thead>
         <tbody>
-        {%- for l in r.tallas_lotes %}
-            <tr class="yk-lote"><td colspan="4"><b>{{ l.lote_ref }}</b>{% if l.schedule_date %}<span class="yk-lote-fecha">entrega {{ fecha_corta(l.schedule_date) }}</span>{% endif %}</td></tr>
-            {%- for t in l.tallas %}
-            <tr><td class="muted">{{ t.producto or r.producto }}</td><td>{{ t.genero or "—" }}</td><td><b>{{ t.talla }}</b></td><td class="num">{{ "{:,.0f}".format(t.cantidad or 0) }}</td></tr>
+        {%- for b in mt.bloques %}
+            {%- if b.lote_ref %}
+            <tr class="yk-lote"><td colspan="{{ (mt.tallas | length) + 2 }}"><b>{{ b.lote_ref }}</b>{% if b.schedule_date %}<span class="yk-lote-fecha">entrega {{ fecha_corta(b.schedule_date) }}</span>{% endif %}</td></tr>
+            {%- endif %}
+            {%- for f in b.filas %}
+            <tr><td><b>{{ f.genero }}</b></td>{% for c in f.cantidades %}<td class="text-center">{{ "{:,.0f}".format(c) if c else "" }}</td>{% endfor %}<td class="num"><b>{{ "{:,.0f}".format(f.total) }}</b></td></tr>
             {%- endfor %}
-            <tr><td colspan="3" class="text-right muted">Total {{ l.lote_ref }}</td><td class="num"><b>{{ "{:,.0f}".format(l.total or 0) }}</b></td></tr>
+            {%- if b.lote_ref and mt.bloques | length > 1 %}
+            <tr><td colspan="{{ (mt.tallas | length) + 1 }}" class="text-right muted">Total {{ b.lote_ref }}</td><td class="num"><b>{{ "{:,.0f}".format(b.total) }}</b></td></tr>
+            {%- endif %}
         {%- endfor %}
-            <tr><td colspan="3" class="text-right"><b>Total de prendas</b></td><td class="num"><b>{{ "{:,.0f}".format(r.tallas_lotes | sum(attribute="total")) }}</b></td></tr>
-        </tbody>
-    </table>
-    {%- elif r.tallas %}
-    {{ oc.seccion("Tallas") }}
-    <table class="items-table">
-        <thead><tr><th>Producto</th><th style="width:30mm">Género</th><th style="width:24mm">Talla</th><th class="text-right" style="width:26mm">Cantidad</th></tr></thead>
-        <tbody>
-        {%- for t in r.tallas %}
-            <tr><td class="muted">{{ t.producto or r.producto }}</td><td>{{ t.genero or "—" }}</td><td><b>{{ t.talla }}</b></td><td class="num">{{ "{:,.0f}".format(t.cantidad or 0) }}</td></tr>
-        {%- endfor %}
-            <tr><td colspan="3" class="text-right"><b>Total</b></td><td class="num"><b>{{ "{:,.0f}".format(r.tallas | sum(attribute="cantidad")) }}</b></td></tr>
+            <tr class="yk-matriz-total"><td><b>Total</b></td>{% for c in mt.totales %}<td class="text-center"><b>{{ "{:,.0f}".format(c) if c else "" }}</b></td>{% endfor %}<td class="num"><b>{{ "{:,.0f}".format(mt.total) }}</b></td></tr>
         </tbody>
     </table>
     {%- endif %}
