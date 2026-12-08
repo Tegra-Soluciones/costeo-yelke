@@ -150,31 +150,39 @@ def prellenar_envio(doc, method=None):
             it.enviar_a_direccion = dirs.get(taller)[0]["name"] if dirs.get(taller) else None
 
 
-def aplicar_envio_renglon(doc, row, taller, direccion, compania=0, recoge=0):
-    """Fija «Enviar a» en un renglón (sin guardar). ``compania`` = va a la compañía de
-    la orden (la del proyecto, la única permitida), y ``recoge`` = la compañía va por
-    él con el proveedor. Sin taller ni compañía = sin indicar."""
+FORMAS_ENVIO = ("Recolección", "Paquetería", "Entrega del proveedor")
+
+
+def aplicar_envio_renglon(doc, row, taller, direccion, compania=0, forma=None):
+    """Fija «Enviar a» y su forma de envío en un renglón (sin guardar). ``compania`` =
+    va a la compañía de la orden (la del proyecto, la única permitida). ``forma`` =
+    Recolección | Paquetería | Entrega del proveedor. Sin taller ni compañía = sin
+    indicar (y sin forma)."""
     from frappe.utils import cint
 
     taller = (taller or "").strip() or None
     direccion = (direccion or "").strip() or None
-    compania = cint(compania) and not taller
-    recoge = cint(recoge) if compania else 0
+    compania = 1 if (cint(compania) and not taller) else 0
+    forma = (forma or "").strip() or None
+    if forma and forma not in FORMAS_ENVIO:
+        frappe.throw(_("Forma de envío no válida: {0}.").format(forma))
     if taller and not frappe.db.exists("Supplier", taller):
         frappe.throw(_("El taller {0} no existe.").format(taller))
     if taller:
         validas = [d["name"] for d in direcciones_destino(doc.name, taller)]
-    elif compania and not recoge:
+    elif compania:
         validas = [d["name"] for d in direcciones_compania(doc.get("company"))]
     else:
-        validas, direccion = [], None
+        validas, direccion, forma = [], None, None
     if direccion and direccion not in validas:
         frappe.throw(_("La dirección {0} no es del destino elegido.").format(direccion))
     row.enviar_a_taller = taller
     row.enviar_a_direccion = direccion
     if row.meta.has_field("enviar_a_compania"):
-        row.enviar_a_compania = 1 if compania else 0
-        row.recoge_compania = recoge
+        row.enviar_a_compania = compania
+        row.recoge_compania = 0
+    if row.meta.has_field("forma_envio"):
+        row.forma_envio = forma
 
 
 def aplicar_envio(doc, taller, direccion):
@@ -183,23 +191,30 @@ def aplicar_envio(doc, taller, direccion):
         aplicar_envio_renglon(doc, row, taller, direccion)
 
 
+def texto_forma_envio(forma, compania=None):
+    return {"Recolección": f"Recolección por {compania or 'nosotros'} con el proveedor",
+            "Paquetería": "Envío por paquetería externa",
+            "Entrega del proveedor": "Entrega del proveedor con sus propias unidades"}.get(forma or "", "")
+
+
 def envio_renglon(row, doc=None):
-    """Método jinja: «Enviar a» de un renglón, para imprimirlo debajo del material.
-    ``{"nombre", "direccion", "recoge"}``; None si el renglón no lo indica."""
+    """Método jinja: «Enviar a» de un renglón y su forma de envío, para imprimirlo
+    debajo del material. ``{"nombre", "direccion", "forma"}``; None si no se indicó."""
     if not hasattr(row, "get"):
         return None
     from costeo_yelke.api.impresion import direccion_lineas
 
+    compania = (doc.get("company") if doc is not None else None) or ""
     taller = row.get("enviar_a_taller")
     if taller:
-        return {"nombre": frappe.db.get_value("Supplier", taller, "supplier_name") or taller,
-                "direccion": direccion_lineas(row.get("enviar_a_direccion")), "recoge": False}
-    if row.get("enviar_a_compania"):
-        compania = (doc.get("company") if doc is not None else None) or ""
-        if row.get("recoge_compania"):
-            return {"nombre": compania, "direccion": [], "recoge": True}
-        return {"nombre": compania, "direccion": direccion_lineas(row.get("enviar_a_direccion")), "recoge": False}
-    return None
+        nombre = frappe.db.get_value("Supplier", taller, "supplier_name") or taller
+    elif row.get("enviar_a_compania"):
+        nombre = compania
+    else:
+        return None
+    forma = row.get("forma_envio") or ("Recolección" if row.get("recoge_compania") else "")
+    return {"nombre": nombre, "direccion": direccion_lineas(row.get("enviar_a_direccion")),
+            "forma": texto_forma_envio(forma, compania)}
 
 
 def envio_impresion(doc):

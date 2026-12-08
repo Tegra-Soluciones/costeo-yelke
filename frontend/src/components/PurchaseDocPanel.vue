@@ -166,7 +166,8 @@
       <table class="w-full text-sm mt-3">
         <thead><tr class="text-left text-xs font-semibold text-ink-light border-b border-surface-border"><th class="py-2">Artículo</th><th class="py-2 w-20 text-right">Cant.</th><th class="py-2 w-16">UOM</th><th v-if="hasRate" class="py-2 w-24 text-right">Precio<span v-if="doc.currency && doc.currency !== doc.company_currency"> {{ doc.currency }}</span></th><th v-if="conImportes" class="py-2 w-28 text-right">Importe</th><th v-if="showWarehouse && !conImportes" class="py-2">Almacén</th></tr></thead>
         <tbody>
-          <tr v-for="it in filas" :key="it.name" class="border-b border-surface-border/60">
+          <template v-for="it in filas" :key="it.name">
+          <tr :class="conEnvio ? '' : 'border-b border-surface-border/60'">
             <td class="py-1.5 pr-2 font-mono text-[12px]">
               {{ it.item_code }}
               <span v-if="it._piezas > 1" class="ml-1.5 font-sans text-[11px] text-ink-muted">· {{ it._piezas }} piezas</span>
@@ -181,27 +182,6 @@
                 title="Corregir las unidades de medida de este artículo: factores de conversión y si se compra en paquete completo"
                 @click="abrirMultiploCompra(it)"
               >UDM y múltiplos…</button>
-              <!-- «Enviar a» de ESTE material (api/envio_oc.py): solo se imprime en la
-                   orden; en el sistema entra a tu almacén y se envía como siempre. -->
-              <div v-if="doc.envio_taller && !agrupaPiezas" class="mt-1 font-sans flex flex-wrap items-center gap-1.5">
-                <span class="text-[11px] text-ink-light">Enviar a</span>
-                <template v-if="!isValidated">
-                  <select :value="destinoDe(it)" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[14rem]" @change="ponerDestino(it, $event.target.value)">
-                    <option value="">— Sin indicar —</option>
-                    <option v-if="doc.envio_taller.compania?.name" value="__compania__">{{ doc.envio_taller.compania.name }} (nuestra compañía)</option>
-                    <option v-for="t in doc.envio_taller.talleres" :key="t.supplier" :value="t.supplier">{{ t.supplier_name }}{{ usaMaterial(it, t.supplier) ? ' (usa este material)' : '' }}</option>
-                  </select>
-                  <label v-if="it.enviar_a_compania" class="flex items-center gap-1 text-[11px] text-ink-muted">
-                    <input v-model="it.recoge_compania" type="checkbox" :true-value="1" :false-value="0" @change="it.recoge_compania && (it.enviar_a_direccion = '')" />
-                    Nosotros vamos por él
-                  </label>
-                  <select v-if="direccionesDe(it).length > 1" v-model="it.enviar_a_direccion" class="field-input !py-0.5 !text-[11px] !w-auto max-w-[16rem]">
-                    <option value="">— Sin dirección —</option>
-                    <option v-for="d in direccionesDe(it)" :key="d.name" :value="d.name">{{ d.texto }}</option>
-                  </select>
-                </template>
-                <span v-else class="text-[11px] text-ink-muted">{{ textoDestino(it) }}</span>
-              </div>
             </td>
             <td class="py-1.5 pr-2"><input v-if="!isValidated && editableQty && !agrupaPiezas" v-model.number="it.qty" type="number" min="0" class="field-input text-right" /><span v-else class="block text-right">{{ it.qty }}</span></td>
             <td class="py-1.5 pr-2">
@@ -219,6 +199,49 @@
             <td v-if="conImportes" class="py-1.5 pr-2 text-right tabular-nums font-medium">{{ dinero(importe(it)) }}</td>
             <td v-if="showWarehouse && !conImportes" class="py-1.5 pr-2 text-ink-muted text-xs">{{ it.warehouse }}</td>
           </tr>
+          <!-- Envío de ESTE material (api/envio_oc.py): a dónde va y de qué forma. Se
+               imprime en la orden; en el sistema entra a tu almacén como siempre. -->
+          <tr v-if="conEnvio" class="border-b border-surface-border/60">
+            <td :colspan="colsTabla" class="pb-2.5 pt-0.5">
+              <div class="rounded-lg bg-surface-raised/50 border border-surface-border/70 px-2.5 py-2 space-y-1.5">
+                <template v-if="!isValidated">
+                  <div>
+                    <label class="block text-[10.5px] font-medium uppercase tracking-wide text-ink-light mb-0.5">Enviar a</label>
+                    <select :value="destinoDe(it)" class="field-input !py-1 !text-[12px] w-full" @change="ponerDestino(it, $event.target.value)">
+                      <option value="">— Sin indicar —</option>
+                      <option v-if="doc.envio_taller.compania?.name" value="__compania__">{{ doc.envio_taller.compania.name }} (nuestra compañía)</option>
+                      <option v-for="t in doc.envio_taller.talleres" :key="t.supplier" :value="t.supplier">{{ t.supplier_name }}{{ usaMaterial(it, t.supplier) ? ' · usa este material' : '' }}</option>
+                    </select>
+                  </div>
+                  <div v-if="destinoDe(it) && direccionesDe(it).length">
+                    <label class="block text-[10.5px] font-medium uppercase tracking-wide text-ink-light mb-0.5">Dirección</label>
+                    <select v-model="it.enviar_a_direccion" class="field-input !py-1 !text-[12px] w-full">
+                      <option value="">— Sin dirección —</option>
+                      <option v-for="d in direccionesDe(it)" :key="d.name" :value="d.name">{{ d.texto.replace(/\n/g, ' · ') }}</option>
+                    </select>
+                  </div>
+                  <div v-if="destinoDe(it)">
+                    <label class="block text-[10.5px] font-medium uppercase tracking-wide text-ink-light mb-0.5">Forma de envío</label>
+                    <div class="grid grid-cols-3 gap-1">
+                      <button
+                        v-for="f in FORMAS_ENVIO" :key="f.valor" type="button"
+                        class="rounded-md border px-1.5 py-1 text-[11px] leading-tight text-center transition-colors"
+                        :class="it.forma_envio === f.valor ? 'border-brand-500 bg-brand-50 text-brand-700 font-semibold' : 'border-surface-border bg-white text-ink-muted hover:border-brand-300'"
+                        :title="f.ayuda"
+                        @click="it.forma_envio = it.forma_envio === f.valor ? '' : f.valor"
+                      >{{ f.etiqueta }}</button>
+                    </div>
+                  </div>
+                </template>
+                <div v-else class="text-[12px] text-ink-muted">
+                  <span class="text-ink-light">Enviar a:</span> {{ textoDestino(it) }}
+                  <template v-if="it.enviar_a_direccion"> · {{ (direccionesDe(it).find((d) => d.name === it.enviar_a_direccion)?.texto || '').replace(/\n/g, ' · ') }}</template>
+                  <span v-if="it.forma_envio" class="block"><span class="text-ink-light">Forma de envío:</span> {{ FORMAS_ENVIO.find((f) => f.valor === it.forma_envio)?.etiqueta }}</span>
+                </div>
+              </div>
+            </td>
+          </tr>
+          </template>
         </tbody>
         <tfoot v-if="conImportes && doc.net_total != null" class="text-[12.5px]">
           <tr><td :colspan="hasRate ? 4 : 3" class="pt-2.5 pr-2 text-right text-ink-muted">Subtotal</td><td class="pt-2.5 pr-2 text-right tabular-nums">{{ dinero(doc.net_total) }}</td></tr>
@@ -405,18 +428,25 @@ const tallerDe = (supplier) =>
 const destinoDe = (it) => (it.enviar_a_taller ? it.enviar_a_taller : (Number(it.enviar_a_compania) ? "__compania__" : ""));
 const direccionesDe = (it) => {
   if (it.enviar_a_taller) return tallerDe(it.enviar_a_taller)?.direcciones || [];
-  if (Number(it.enviar_a_compania) && !Number(it.recoge_compania)) return props.doc.envio_taller?.compania?.direcciones || [];
+  if (Number(it.enviar_a_compania)) return props.doc.envio_taller?.compania?.direcciones || [];
   return [];
 };
 function ponerDestino(it, valor) {
   it.enviar_a_taller = valor && valor !== "__compania__" ? valor : "";
   it.enviar_a_compania = valor === "__compania__" ? 1 : 0;
-  if (!it.enviar_a_compania) it.recoge_compania = 0;
+  if (!valor) it.forma_envio = "";
   it.enviar_a_direccion = direccionesDe(it)[0]?.name || "";
 }
+const FORMAS_ENVIO = [
+  { valor: "Recolección", etiqueta: "Recolección", ayuda: "Nosotros vamos por el material con el proveedor" },
+  { valor: "Paquetería", etiqueta: "Paquetería", ayuda: "El proveedor lo manda por paquetería externa" },
+  { valor: "Entrega del proveedor", etiqueta: "Entrega del proveedor", ayuda: "El proveedor lo entrega con sus propias unidades" },
+];
+const conEnvio = computed(() => !!props.doc.envio_taller && !agrupaPiezas.value);
+const colsTabla = computed(() => 3 + (hasRate.value ? 1 : 0) + (props.conImportes ? 1 : 0) + (props.showWarehouse && !props.conImportes ? 1 : 0));
 const textoDestino = (it) => {
   if (it.enviar_a_taller) return tallerDe(it.enviar_a_taller)?.supplier_name || it.enviar_a_taller;
-  if (Number(it.enviar_a_compania)) return `${props.doc.envio_taller?.compania?.name || "Nuestra compañía"}${Number(it.recoge_compania) ? " · nosotros vamos por él" : ""}`;
+  if (Number(it.enviar_a_compania)) return props.doc.envio_taller?.compania?.name || "Nuestra compañía";
   return "— Sin indicar —";
 };
 const num = (v) => new Intl.NumberFormat("es-MX", { maximumFractionDigits: 3 }).format(Number(v) || 0);

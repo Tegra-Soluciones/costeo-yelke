@@ -11581,7 +11581,7 @@ def get_documento_compra(doctype: str, name: str) -> dict:
             "enviar_a_taller": it.get("enviar_a_taller") or "",
             "enviar_a_direccion": it.get("enviar_a_direccion") or "",
             "enviar_a_compania": cint(it.get("enviar_a_compania")),
-            "recoge_compania": cint(it.get("recoge_compania")),
+            "forma_envio": it.get("forma_envio") or ("Recolección" if cint(it.get("recoge_compania")) else ""),
         })
 
     return {
@@ -11772,7 +11772,7 @@ def guardar_documento_compra(doctype: str, name: str, schedule_date=None, valid_
                 from costeo_yelke.api.envio_oc import aplicar_envio_renglon
 
                 aplicar_envio_renglon(doc, it, r.get("enviar_a_taller"), r.get("enviar_a_direccion"),
-                                      r.get("enviar_a_compania"), r.get("recoge_compania"))
+                                      r.get("enviar_a_compania"), r.get("forma_envio"))
             uom_changed = False
             nuevo_uom = r.get("uom")
             qty_navegador = r.get("qty")
