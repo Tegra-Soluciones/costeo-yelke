@@ -10,6 +10,7 @@ hay órdenes de maquila, de las etapas del costeo.
 """
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from costeo_yelke.api.entregas_taller import direcciones_destino
 
@@ -176,13 +177,22 @@ def aplicar_envio_renglon(doc, row, taller, direccion, compania=0, forma=None):
         validas, direccion, forma = [], None, None
     if direccion and direccion not in validas:
         frappe.throw(_("La dirección {0} no es del destino elegido.").format(direccion))
-    row.enviar_a_taller = taller
-    row.enviar_a_direccion = direccion
+    # Solo se escribe lo que de verdad cambió: pasar de "" a None contaba como cambio
+    # y, en una OC ya revisada, borraba la revisión (aprobaciones.al_guardar).
+    _poner(row, "enviar_a_taller", taller)
+    _poner(row, "enviar_a_direccion", direccion)
     if row.meta.has_field("enviar_a_compania"):
-        row.enviar_a_compania = compania
-        row.recoge_compania = 0
+        _poner(row, "enviar_a_compania", compania, numero=True)
+        _poner(row, "recoge_compania", 0, numero=True)
     if row.meta.has_field("forma_envio"):
-        row.forma_envio = forma
+        _poner(row, "forma_envio", forma)
+
+
+def _poner(row, campo, valor, numero=False):
+    actual = cint(row.get(campo)) if numero else (row.get(campo) or None)
+    nuevo = cint(valor) if numero else (valor or None)
+    if actual != nuevo:
+        row.set(campo, nuevo)
 
 
 def aplicar_envio(doc, taller, direccion):

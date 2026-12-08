@@ -190,6 +190,9 @@ def cambiar_compania_oc(po: str, company: str) -> dict:
     lote_ref = old.get("lote_ref")
     new = frappe.copy_doc(old)
     new.company = company
+    # El folio lleva la abreviatura de la compañía (SI-OC-…): la copia traía la de antes.
+    if new.meta.has_field("custom_abbr"):
+        new.custom_abbr = frappe.get_cached_value("Company", company, "abbr")
     wh = _almacen_mp(company, old.costeo)
     cc = frappe.get_cached_value("Company", company, "cost_center")
     if new.meta.has_field("set_warehouse"):
@@ -620,17 +623,17 @@ def facturas_internas_de_costeo(costeo):
     interno validado), con su factura si ya existe."""
     out = []
     for dn in frappe.get_all("Delivery Note", filters={"costeo_origen": costeo, "docstatus": 1},
-                             fields=["name", "company", "customer", "oc_origen", "lote_origen", "grand_total",
+                             fields=["name", "company", "customer", "oc_origen", "lote_origen", "base_net_total",
                                      "posting_date"], order_by="creation asc"):
         si = frappe.db.get_value("Sales Invoice Item", {"delivery_note": dn.name, "docstatus": ["<", 2]}, "parent")
         fac = frappe.db.get_value("Sales Invoice", si, ["name", "docstatus", "grand_total", "estado_aprobacion_yelke"],
                                   as_dict=True) if si else None
         out.append({"tipo": "venta_interna", "source_doctype": "Delivery Note", "source_name": dn.name,
                     "company": dn.company, "contraparte": dn.customer, "purchase_order": dn.oc_origen,
-                    "lote_ref": dn.lote_origen, "monto": dn.grand_total, "fecha": dn.posting_date,
+                    "lote_ref": dn.lote_origen, "monto": dn.base_net_total, "fecha": dn.posting_date,
                     "factura": fac})
     for pr in frappe.get_all("Purchase Receipt", filters={"costeo_origen": costeo, "docstatus": 1},
-                             fields=["name", "company", "supplier", "oc_origen", "lote_origen", "grand_total",
+                             fields=["name", "company", "supplier", "oc_origen", "lote_origen", "base_net_total",
                                      "posting_date", "inter_company_reference"], order_by="creation asc"):
         pi = frappe.db.get_value("Purchase Invoice Item", {"purchase_receipt": pr.name, "docstatus": ["<", 2]}, "parent")
         fac = frappe.db.get_value("Purchase Invoice", pi, ["name", "docstatus", "grand_total", "estado_aprobacion_yelke"],
@@ -639,7 +642,7 @@ def facturas_internas_de_costeo(costeo):
                                                                     "docstatus": 1}, "parent"))
         out.append({"tipo": "compra_interna", "source_doctype": "Purchase Receipt", "source_name": pr.name,
                     "company": pr.company, "contraparte": pr.supplier, "purchase_order": pr.oc_origen,
-                    "lote_ref": pr.lote_origen, "monto": pr.grand_total, "fecha": pr.posting_date,
+                    "lote_ref": pr.lote_origen, "monto": pr.base_net_total, "fecha": pr.posting_date,
                     "factura": fac, "falta_venta": not venta_ok})
     return out
 

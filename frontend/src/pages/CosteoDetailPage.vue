@@ -3263,7 +3263,7 @@
         :pasos="pasosPanelProv" :paso-actual="panelProv.tab"
         :acciones="accionesPanelProv" :ocupado="advancing"
         :solo-lectura="panelProvSoloLectura"
-        :ancho="panelProv.tab === 'oc' ? 'min(1180px, 94vw)' : '560px'"
+        :ancho="['oc', 'remision', 'interno'].includes(panelProv.tab) || grpPanelProv?.po?.interno?.aplica ? 'min(1180px, 94vw)' : '560px'"
         @cerrar="cerrarPanelProveedor" @ir-paso="irPasoProveedor"
       >
         <template #pill><Pill :estado="pillPanelProv.estado" :texto="pillPanelProv.texto" /></template>
@@ -3352,7 +3352,8 @@
           />
         </div>
 
-        <!-- Factura del proveedor -->
+        <!-- Factura del proveedor (solo en su paso: en los demás no va el recuadro) -->
+        <template v-if="panelProv.tab === 'factura'">
         <!-- Con documento Y bloqueo: se ve, pero el pie no trae acciones. -->
         <p v-if="panelFactura.bloqueo && pinvDoc" class="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-[12.5px] text-amber-900 mb-3">
           ⏳ {{ panelFactura.bloqueo }}
@@ -3367,6 +3368,7 @@
           :advancing="advancing" :payment-terms-options="cotDefaults.payment_terms_templates"
           :preview-url="pinvDoc ? printUrl('Purchase Invoice', pinvDoc.name) : ''" :preview-key="previewKey"
         />
+        </template>
         <ActividadPlegable data-libre v-if="docPanelProv && !panelProv.cargando" :doctype="doctypePanelProv" :name="docPanelProv.name" />
       </PanelLateral>
 
@@ -5975,7 +5977,7 @@ async function abrirFacturaDesdeBandeja(source_doctype, fila) {
   // `pinvDoc` es de una factura a la vez y lo comparten esta bandeja, el panel del
   // proveedor y el paso Factura de cada taller: se suelta antes de pedir la nueva.
   pinvDoc.value = null;
-  panelFactura.eyebrow = `Factura de compra · ${{ maquila: "maquila", flete: "flete (paquetería)" }[fila.tipo] || "material"}`;
+  panelFactura.eyebrow = `Factura de compra · ${{ maquila: "maquila", flete: "flete (paquetería)", compra_interna: "compra interna" }[fila.tipo] || "material"}`;
   panelFactura.titulo = fila.titulo;
   panelFactura.meta = fila.meta;
   panelFactura.pendiente = fila.tipo === "maquila" ? Number(fila.porFacturar) || 0 : 0;
@@ -6237,12 +6239,14 @@ async function validarInterno() {
     await call("costeo_yelke.api.compra_intercompania.validar_documento_interno", { doctype: d.doctype, name: d.name });
     await loadLotesProduccion();
     await cargarDocInterno(d.doctype, d.name);
+    loadCompras();   // la bandeja de Facturas ya ofrece su factura interna
     showToast(d.doctype === "Delivery Note" ? "Remisión interna validada" : "Recibo interno validado: el material ya es del proyecto");
   } catch (e) { showToast(e.message || "No se pudo validar", "error"); }
   finally { advancing.value = false; }
 }
 async function trasAprobacionInterno() {
   const d = docInterno.value;
+  loadCompras();
   await loadLotesProduccion();
   if (d) await cargarDocInterno(d.doctype, d.name);
 }
@@ -6682,12 +6686,24 @@ async function validarDocYSeguir() {
   const esOc = panelProv.tab === "oc";
   const poValidada = esOc ? docCompra.value?.name : "";
   await validarDocCompra();
-  if (Number(docCompra.value?.docstatus) !== 1) return;   // no se validó: nada que avanzar
+  // validarDocCompra recarga la solicitud de material, y eso suelta `docCompra`: si la
+  // orden se validó se sabe por el lote recargado, no por el documento en pantalla.
   await loadLotesProduccion();
   await nextTick();
+  const validada = esOc ? Number(grpPanelProv.value?.po?.docstatus) === 1 && grpPanelProv.value?.po?.name === poValidada
+    : Number(docCompra.value?.docstatus) === 1;
+  if (!validada) {
+    if (esOc && !docCompra.value) await irPasoProveedor("oc");   // no se validó: se vuelve a mostrar
+    return;
+  }
   // La orden de compra se queda abierta: lo que sigue es mandársela al proveedor
-  // ("Enviar al proveedor"); de ahí se pasa al recibo.
-  if (esOc) return;
+  // ("Enviar al proveedor"); de ahí se pasa al recibo. Se vuelve a cargar porque
+  // validarDocCompra recarga la solicitud de material y eso suelta la orden (el
+  // panel quedaba en «Todavía no hay orden de compra»).
+  if (esOc) {
+    await irPasoProveedor("oc", { poEsperada: poValidada, forzar: true });
+    return;
+  }
   const sig = pasoSiguienteProveedor(panelProv.tab);
   if (!sig) return;
   // Al salir de la OC se ata el salto a esa orden concreta y se pide `crear`: al
@@ -6710,7 +6726,11 @@ async function validarReciboYSeguir() {
     showToast(`Entrega parcial registrada · faltan ${fmtCantidad(po.pendiente_recibir)} por recibir`);
     return;
   }
-  await irPasoProveedor("factura", { forzar: true });
+  // Lo que sigue en el camino de ESTE proveedor: la factura, o la remisión interna
+  // si se compró con otra razón social.
+  const sig = pasoSiguienteProveedor("recibo");
+  // La remisión interna NO se crea sola: el paso abre con su botón para crearla.
+  await irPasoProveedor(sig?.clave || "factura", { forzar: true });
 }
 
 /** El recibo exige costo de envío (aunque sea 0) -- antes lo avisaba el propio
