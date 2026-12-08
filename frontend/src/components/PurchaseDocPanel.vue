@@ -125,6 +125,44 @@
         </div>
       </div>
 
+      <!-- Consumo por prenda × tallas del lote (api/consumo_oc.py): dato INTERNO para
+           revisar que lo pedido cuadre con el costeo. No se imprime ni cambia la orden. -->
+      <details v-if="(doc.consumo || []).length" open class="mt-3 rounded-lg border border-surface-border bg-surface-raised/40 px-3 py-2">
+        <summary class="cursor-pointer text-[12px] font-semibold text-ink-muted select-none">Consumo por prenda <span class="font-normal text-ink-light">· informativo, no se imprime</span></summary>
+        <div v-for="m in doc.consumo" :key="m.item_code" class="mt-2.5 overflow-x-auto">
+          <div class="flex items-baseline justify-between gap-2 text-[12px]">
+            <span class="font-medium text-ink">{{ m.item_name }}</span>
+            <span class="tabular-nums" :class="Math.abs(m.diferencia) < 0.01 ? 'text-green-700' : 'text-amber-700'">
+              requerido {{ num(m.total) }} {{ m.uom }} · pedido {{ num(m.pedido) }} {{ m.pedido_uom }} ·
+              {{ Math.abs(m.diferencia) < 0.01 ? 'cuadra' : `${m.diferencia > 0 ? '+' : ''}${num(m.diferencia)}` }}
+            </span>
+          </div>
+          <table class="w-full text-[11.5px] mt-1 tabular-nums">
+            <thead><tr class="text-ink-light border-b border-surface-border">
+              <th class="py-1 text-left font-medium"></th><th class="py-1 text-right font-medium">Por prenda</th>
+              <th v-for="t in m.tallas" :key="t" class="py-1 text-center font-medium">{{ t }}</th>
+              <th class="py-1 text-right font-medium">Total</th>
+            </tr></thead>
+            <tbody>
+              <template v-for="(f, i) in m.filas" :key="i">
+                <tr>
+                  <td class="py-0.5 pr-2 whitespace-nowrap"><b>{{ f.genero }}</b><span v-if="f.extra" class="text-ink-light"> · {{ f.extra }}</span> <span class="text-ink-light">prendas</span></td>
+                  <td></td>
+                  <td v-for="(c, j) in f.prendas" :key="j" class="py-0.5 text-center">{{ c ? num(c) : '' }}</td>
+                  <td class="py-0.5 text-right">{{ num(f.total_prendas) }}</td>
+                </tr>
+                <tr class="text-brand-700 border-b border-surface-border/60">
+                  <td class="py-0.5 pl-3 pr-2 whitespace-nowrap">× consumo = material</td>
+                  <td class="py-0.5 text-right whitespace-nowrap">{{ num(f.consumo) }} {{ m.uom }}</td>
+                  <td v-for="(c, j) in f.material" :key="j" class="py-0.5 text-center">{{ c ? num(c) : '' }}</td>
+                  <td class="py-0.5 text-right font-semibold whitespace-nowrap">{{ num(f.total_material) }} {{ m.uom }}</td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
       <table class="w-full text-sm mt-3">
         <thead><tr class="text-left text-xs font-semibold text-ink-light border-b border-surface-border"><th class="py-2">Artículo</th><th class="py-2 w-20 text-right">Cant.</th><th class="py-2 w-16">UOM</th><th v-if="hasRate" class="py-2 w-24 text-right">Precio<span v-if="doc.currency && doc.currency !== doc.company_currency"> {{ doc.currency }}</span></th><th v-if="conImportes" class="py-2 w-28 text-right">Importe</th><th v-if="showWarehouse && !conImportes" class="py-2">Almacén</th></tr></thead>
         <tbody>
@@ -381,6 +419,7 @@ const textoDestino = (it) => {
   if (Number(it.enviar_a_compania)) return `${props.doc.envio_taller?.compania?.name || "Nuestra compañía"}${Number(it.recoge_compania) ? " · nosotros vamos por él" : ""}`;
   return "— Sin indicar —";
 };
+const num = (v) => new Intl.NumberFormat("es-MX", { maximumFractionDigits: 3 }).format(Number(v) || 0);
 const usaMaterial = (it, supplier) =>
   ((props.doc.envio_taller?.por_item || {})[it.item_code]?.talleres || []).includes(supplier);
 // Importe del renglón: el agrupado por piezas trae la suma de sus piezas (_importe).

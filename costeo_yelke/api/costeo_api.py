@@ -11646,10 +11646,21 @@ def get_documento_compra(doctype: str, name: str) -> dict:
         "revisado_en_yelke": str(doc.get("revisado_en_yelke") or "") if meta.has_field("revisado_yelke") else "",
         # «Enviar a» (api/envio_oc.py): solo en la OC de materia prima de un costeo.
         "envio_taller": _envio_taller_doc(doc),
+        # Consumo por prenda × tallas del lote (api/consumo_oc.py): dato INTERNO para
+        # revisar la OC en pantalla; no va en el formato impreso.
+        "consumo": _consumo_doc(doc),
         "enviar_a_taller": doc.get("enviar_a_taller") or "",
         "enviar_a_direccion": doc.get("enviar_a_direccion") or "",
         "items": items,
     }
+
+
+def _consumo_doc(doc):
+    if doc.doctype != "Purchase Order":
+        return []
+    from costeo_yelke.api.consumo_oc import consumo_de_oc
+
+    return consumo_de_oc(doc)
 
 
 def _envio_taller_doc(doc):

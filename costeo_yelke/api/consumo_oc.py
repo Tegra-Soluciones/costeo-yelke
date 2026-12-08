@@ -1,6 +1,7 @@
 """Consumo por prenda en la orden de compra de materia prima (solo informativo).
 
-Arriba del desglose de la OC se imprime, por cada material, el consumo por prenda
+En la pantalla de la OC (no en el PDF: es dato interno), arriba del desglose, sale
+por cada material el consumo por prenda
 que trae el costeo multiplicado por las prendas de cada talla del lote, con su
 total, para revisar que lo pedido cuadre. No cambia nada de la orden.
 
@@ -48,7 +49,7 @@ def _etiqueta_producto(doc, producto, base_de):
 
 
 def consumo_de_oc(po) -> list:
-    """Método jinja. Por material de la OC: ``{item_code, item_name, uom, grupos,
+    """Para la pantalla de la OC (get de documento de compra). Por material de la OC: ``{item_code, item_name, uom, grupos,
     tallas, total, pedido, pedido_uom}``; cada grupo (género + producto) trae su
     consumo por prenda, las prendas por talla y el material por talla. Lista vacía
     cuando no aplica (OC de maquila, sin costeo o sin consumo capturado)."""
