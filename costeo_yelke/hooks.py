@@ -110,6 +110,8 @@ jinja = {
 		"costeo_yelke.api.om_general.om_general_registro",
 		# Tallas como tabla (columnas = tallas, renglones = género) en la ficha.
 		"costeo_yelke.api.om_general.matriz_tallas",
+		# Imágenes de la ficha: en su hoja aparte al armar el PDF con anexos.
+		"costeo_yelke.api.impresion.imagenes_aparte",
 		# Tallas del lote dentro del formato "Encargo a Taller" (la OC de
 		# subcontratación cubre todos los lotes; el encargo es de uno solo).
 		"costeo_yelke.api.tallas_lote.tallas_de_encargo",

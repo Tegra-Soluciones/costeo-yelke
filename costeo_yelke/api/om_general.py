@@ -601,7 +601,7 @@ def om_general_registro(om_name: str) -> dict:
 def ver_om_general(costeo: str, producto: str, sales_order: str = None):
     """PDF de la ficha general de un producto (vista previa: todo lo de todos los
     talleres), con los PDF adjuntos unidos al final. Se abre en el navegador."""
-    from costeo_yelke.api.impresion import _contenido_de_archivo, es_pdf, unir_pdfs
+    from costeo_yelke.api.impresion import hojas_de_archivos, unir_pdfs
 
     frappe.has_permission("Costeo", "read", doc=costeo, throw=True)
     doc = frappe.get_doc("Costeo", costeo)
@@ -609,8 +609,12 @@ def ver_om_general(costeo: str, producto: str, sales_order: str = None):
     if not om:
         frappe.throw(_("Guarda primero la orden de manufactura de este producto."))
     frappe.flags.om_sales_order = sales_order or None
-    principal = frappe.get_print("Orden Manufactura", om.name, print_format="Orden de Manufactura General", as_pdf=True)
-    anexos = [c for c in (_contenido_de_archivo(r.archivo) for r in om.om_archivos if es_pdf(r.archivo)) if c]
+    frappe.flags.om_imagenes_aparte = True
+    try:
+        principal = frappe.get_print("Orden Manufactura", om.name, print_format="Orden de Manufactura General", as_pdf=True)
+    finally:
+        frappe.flags.om_imagenes_aparte = False
+    anexos = hojas_de_archivos(om.om_archivos)
     frappe.local.response.filename = f"Orden de manufactura general - {om.producto}.pdf"
     frappe.local.response.filecontent = unir_pdfs(principal, anexos)
     frappe.local.response.type = "pdf"

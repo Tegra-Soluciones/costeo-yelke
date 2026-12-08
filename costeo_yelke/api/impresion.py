@@ -476,25 +476,140 @@ def unir_pdfs(principal, extras):
     return buf.getvalue()
 
 
+_HOJAS_MM = {"A4": (210, 297), "Letter": (215.9, 279.4), "Legal": (215.9, 355.6), "A3": (297, 420), "A5": (148, 210)}
+_EXT_IMAGEN = ("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg")
+
+
+def es_imagen(url):
+    return extension(url) in _EXT_IMAGEN
+
+
+def _fuente(px):
+    from PIL import ImageFont
+
+    for nombre in ("DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "Arial.ttf"):
+        try:
+            return ImageFont.truetype(nombre, px)
+        except Exception:
+            continue
+    return ImageFont.load_default(size=px)
+
+
+def hoja_de_imagen(file_url, descripcion=None):
+    """Una hoja completa de PDF con UNA imagen de la ficha, en la orientación de la
+    imagen: horizontal si es más ancha que alta, vertical si no. La imagen se ajusta
+    a la hoja sin deformarse (centrada, con margen) y abajo va su descripción.
+
+    La hoja se arma con Pillow al tamaño exacto del papel de Print Settings, así
+    siempre es UNA sola hoja (wkhtmltopdf escala las medidas y a veces partía en dos).
+    El SVG, que Pillow no lee, va por HTML. None si no se puede leer."""
+    datos = _contenido_de_archivo(file_url)
+    if not datos:
+        return None
+    if isinstance(datos, str):
+        datos = datos.encode()
+    # Sin pie cuando la descripción es solo el nombre del archivo.
+    if descripcion and descripcion.strip() == (file_url or "").split("?")[0].rsplit("/", 1)[-1]:
+        descripcion = None
+    tam = frappe.db.get_single_value("Print Settings", "pdf_page_size") or "A4"
+    if tam not in _HOJAS_MM:
+        tam = "A4"
+    if extension(file_url) == "svg":
+        return _hoja_svg(datos, descripcion, tam)
+    try:
+        from PIL import Image, ImageDraw, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(datos)))  # fotos del celular
+        if img.mode in ("RGBA", "LA", "P"):
+            img = img.convert("RGBA")
+            fondo = Image.new("RGB", img.size, "white")
+            fondo.paste(img, mask=img.split()[-1])
+            img = fondo
+        else:
+            img = img.convert("RGB")
+    except Exception:
+        frappe.log_error(title="Imagen ilegible en la orden de manufactura")
+        return None
+    horizontal = img.width > img.height
+    ancho_mm, alto_mm = _HOJAS_MM[tam]
+    if horizontal:
+        ancho_mm, alto_mm = alto_mm, ancho_mm
+    dpi = 200
+    px = lambda mm: int(round(mm / 25.4 * dpi))  # noqa: E731
+    hoja = Image.new("RGB", (px(ancho_mm), px(alto_mm)), "white")
+    margen = px(10)
+    pie = px(10) if descripcion else 0
+    caja_w, caja_h = hoja.width - 2 * margen, hoja.height - 2 * margen - pie
+    escala = min(caja_w / img.width, caja_h / img.height)
+    nuevo = img.resize((max(1, int(img.width * escala)), max(1, int(img.height * escala))), Image.LANCZOS)
+    hoja.paste(nuevo, ((hoja.width - nuevo.width) // 2, margen + (caja_h - nuevo.height) // 2))
+    if descripcion:
+        d = ImageDraw.Draw(hoja)
+        f = _fuente(px(3.6))
+        texto = descripcion.strip()
+        while d.textlength(texto, font=f) > caja_w and len(texto) > 4:
+            texto = texto[:-2].rstrip() + "…"
+        d.text((hoja.width / 2, hoja.height - margen - pie / 2), texto, font=f, fill=(51, 51, 51), anchor="mm")
+    buf = io.BytesIO()
+    hoja.save(buf, format="PDF", resolution=dpi)
+    return buf.getvalue()
+
+
+def _hoja_svg(datos, descripcion, tam):
+    from frappe.utils.pdf import get_pdf
+
+    src = "data:image/svg+xml;base64," + base64.b64encode(datos).decode()
+    html = (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        "body{margin:0;font-family:Helvetica,Arial,sans-serif;text-align:center;}"
+        "img{max-width:100%;max-height:200mm;}.p{font-size:10pt;color:#333;margin-top:3mm;}"
+        f'</style></head><body><img src="{src}">'
+        + (f'<div class="p">{frappe.utils.escape_html(descripcion)}</div>' if descripcion else "")
+        + "</body></html>"
+    )
+    return get_pdf(html, options={"page-size": tam, "margin-top": "10mm", "margin-bottom": "10mm",
+                                  "margin-left": "10mm", "margin-right": "10mm"})
+
+
+def hojas_de_archivos(archivos):
+    """Las hojas que van al final de la ficha, en el orden de los adjuntos: cada imagen
+    en su hoja completa (hoja_de_imagen) y cada PDF tal cual. ``archivos`` son filas
+    con ``archivo`` y ``descripcion`` (dict o documento)."""
+    hojas = []
+    for a in archivos or []:
+        url = a.get("archivo")
+        if es_pdf(url):
+            hojas.append(_contenido_de_archivo(url))
+        elif es_imagen(url):
+            hojas.append(hoja_de_imagen(url, a.get("descripcion")))
+    return [h for h in hojas if h]
+
+
 def _pdfs_anexos_de_oc(po):
-    """Bytes de los PDF adjuntos de la ficha de ESE taller, en el orden en que salen
+    """Hojas aparte de la ficha de ESE taller (imágenes y PDF), en el orden en que salen
     en el documento. Respeta "Para": om_de_oc ya filtró por proveedor."""
     from costeo_yelke.api.om_general import om_de_oc
 
     datos = []
     for registro in om_de_oc(po):
-        for a in registro.get("archivos") or []:
-            if es_pdf(a.get("archivo")):
-                contenido = _contenido_de_archivo(a.get("archivo"))
-                if contenido:
-                    datos.append(contenido)
+        datos += hojas_de_archivos(registro.get("archivos"))
     return datos
+
+
+def imagenes_aparte():
+    """Método jinja: True cuando la ficha se está armando para PDF con sus hojas aparte
+    (las imágenes van cada una en su hoja al final y no en la galería)."""
+    return bool(frappe.flags.get("om_imagenes_aparte"))
 
 
 def pdf_om_con_anexos(po, no_letterhead=0):
     """Bytes del PDF de la Orden de Manufactura de un taller con sus anexos unidos."""
-    principal = frappe.get_print("Purchase Order", po, print_format="Orden de Manufactura",
-                                 no_letterhead=cint(no_letterhead), as_pdf=True)
+    frappe.flags.om_imagenes_aparte = True
+    try:
+        principal = frappe.get_print("Purchase Order", po, print_format="Orden de Manufactura",
+                                     no_letterhead=cint(no_letterhead), as_pdf=True)
+    finally:
+        frappe.flags.om_imagenes_aparte = False
     return unir_pdfs(principal, _pdfs_anexos_de_oc(po))
 
 

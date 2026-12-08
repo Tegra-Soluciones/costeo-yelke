@@ -208,12 +208,16 @@
         se unen al final del documento como hojas aparte al descargarlo o mandarlo
         por correo (impresion.pdf_om_con_anexos), así que aquí solo se enuncian. -#}
     {%- set imagenes = [] -%}{%- set anexos = [] -%}{%- set otros = [] -%}
+    {%- set aparte = imagenes_aparte() -%}
     {%- for a in r.archivos -%}
         {%- set ext = (a.archivo or "").split("?")[0].split(".")[-1] | lower -%}
-        {%- if ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] %}{% set _ = imagenes.append(a) %}
+        {%- if ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] %}{% set _ = (anexos if aparte else imagenes).append(a) %}
         {%- elif ext == "pdf" %}{% set _ = anexos.append(a) %}
         {%- else %}{% set _ = otros.append(a) %}{% endif -%}
     {%- endfor %}
+    {#- Al armar el PDF con sus anexos (descarga, correo, vista previa) cada imagen va
+        en su propia hoja al final, en su orientación (impresion.hoja_de_imagen); aquí
+        solo se enuncia, junto con los PDF. En la vista del navegador sigue la galería. -#}
     {%- if imagenes %}
     {{ oc.seccion("Diagramas y referencias") }}
     <table class="yk-galeria">
