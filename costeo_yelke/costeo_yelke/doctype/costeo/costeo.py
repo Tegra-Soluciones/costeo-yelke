@@ -1715,6 +1715,14 @@ def _get_service_stock_uom(item_code):
     return frappe.db.get_value("Item", item_code, "stock_uom")
 
 
+# Precisión de las porciones de una pieza repartida entre varios servicios del mismo
+# taller (3 bordados sobre el frente): la de Purchase Order Item.fg_item_qty. A 6
+# decimales, 10 / 3 se guardaba 3.333 en cada renglón y la pieza sumaba 9.999 -- el
+# envío a la etapa siguiente se bloqueaba por una milésima. Calculadas a la precisión
+# del campo, la última porción lleva el resto (3.333 + 3.334 + 3.333 = 10 exacto).
+_PREC_PORCION = 3
+
+
 def _build_stage_subcontracting_rows(source, qty_map_override=None):
     """``qty_map_override``, si se manda, reemplaza el mapa producto->cantidad que por
     default sale del costeo completo (_get_finished_qty_map) -- lo usa
@@ -1774,8 +1782,8 @@ def _build_stage_subcontracting_rows(source, qty_map_override=None):
                 k = len(servicios)
                 shares, acum = [], 0.0
                 for i in range(k):
-                    nv = fg_qty_base if i == k - 1 else round(fg_qty_base * (i + 1) / k, 6)
-                    shares.append(round(nv - acum, 6))
+                    nv = fg_qty_base if i == k - 1 else round(fg_qty_base * (i + 1) / k, _PREC_PORCION)
+                    shares.append(round(nv - acum, _PREC_PORCION))
                     acum = nv
                 for i, svc in enumerate(servicios):
                     stage_rows.append(frappe._dict({
@@ -1816,8 +1824,8 @@ def _build_stage_subcontracting_rows(source, qty_map_override=None):
                 k = k_por_item[ln.item]
                 i = visto_por_item.get(ln.item, 0)
                 visto_por_item[ln.item] = i + 1
-                nv = total_pieza if i == k - 1 else round(total_pieza * (i + 1) / k, 6)
-                porcion = round(nv - acum_por_item.get(ln.item, 0.0), 6)
+                nv = total_pieza if i == k - 1 else round(total_pieza * (i + 1) / k, _PREC_PORCION)
+                porcion = round(nv - acum_por_item.get(ln.item, 0.0), _PREC_PORCION)
                 acum_por_item[ln.item] = nv
                 stage_rows.append(frappe._dict({
                     "producto_terminado": producto_terminado,
