@@ -6483,12 +6483,17 @@ async function abrirPanelProveedor(grp, tab = "", { crear = false } = {}) {
   panelProv.supplier = grp.supplier;
   panelProv.error = "";
   panelProv.abierto = true;
-  // Se abre en el primer paso no terminado que de verdad se pueda abrir.
+  // Se abre en el paso en el que va: el primero no terminado que se pueda abrir.
+  // Con TODOS terminados, en el último (la factura), nunca de regreso a la orden de
+  // compra: volver al paso 1 de algo ya completo confundía.
   await nextTick();
   const pasos = pasosPanelProv.value;
+  const terminado = (x) => x.estado === "hecho" || x.estado === "facturado";
   const destino = tab
     || pasos.find((x) => x.estado === "actual" && !x.bloqueado)?.clave
-    || pasos.find((x) => !x.bloqueado)?.clave
+    || (pasos.length && pasos.every(terminado) ? pasos[pasos.length - 1].clave : "")
+    || pasos.find((x) => !terminado(x) && !x.bloqueado)?.clave
+    || [...pasos].reverse().find((x) => !x.bloqueado)?.clave
     || "oc";
   panelProv.tab = destino;   // el paso lo fija SIEMPRE quien abre, aunque la carga falle
   await irPasoProveedor(destino, { crear });
@@ -6674,7 +6679,9 @@ const BOTON_PASAR_A = {
 const PASO_AUTOCREA = { recibo: true };
 function accionPasarA(desde) {
   const sig = pasoSiguienteProveedor(desde);
-  if (!sig) return null;
+  // Si el siguiente ya está terminado no hay a dónde «pasar»: se está revisando un
+  // paso viejo y para moverse está la línea de pasos de arriba.
+  if (!sig || sig.estado === "ok" || sig.estado === "fac") return null;
   return pri(BOTON_PASAR_A[sig.clave] || `Pasar a ${sig.texto}`,
     () => irPasoProveedor(sig.clave, { crear: !!PASO_AUTOCREA[sig.clave] }));
 }
@@ -6729,6 +6736,8 @@ const accionesPanelProv = computed(() => {
     // Orden de compra validada: primero se le manda al proveedor, luego se recibe.
     if (panelProv.tab === "oc" && d.doctype === "Purchase Order") {
       const pasar = accionPasarA("oc");
+      // Con material ya recibido, mandarle la orden al proveedor ya no aplica.
+      if (grpPanelProv.value?.po?.hay_recibo_validado) return [pasar].filter(Boolean);
       return d.enviado_el
         ? [sec("Reenviar al proveedor", enviarOcProveedor), pasar].filter(Boolean)
         : [pri("Enviar al proveedor", enviarOcProveedor), pasar && sec(pasar.texto, pasar.accion)].filter(Boolean);
