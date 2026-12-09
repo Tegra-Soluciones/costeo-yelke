@@ -2365,7 +2365,14 @@
                         <Pill v-if="paso.actual" :estado="paso.estado" :texto="paso.texto" />
                         <span v-else :class="paso.sinEnviar ? 'text-amber-600' : paso.estado === 'ok' || paso.estado === 'fac' ? 'text-emerald-600' : ''">{{ paso.texto }}</span>
                       </template>
+                      <!-- Compra con otra razón social: el proveedor no queda cerrado
+                           mientras falte facturar entre compañías. -->
+                      <template v-if="faltaFacturarInterno(grp.po)">
+                        <span aria-hidden="true">›</span>
+                        <Pill estado="now" texto="Falta facturar entre compañías" />
+                      </template>
                     </div>
+                    <span v-if="faltaFacturarInterno(grp.po)" class="md:hidden"><Pill estado="now" texto="Falta facturar entre compañías" /></span>
                   </template>
                 </FilaLista>
               </div>
@@ -3113,8 +3120,21 @@
 
         <!-- ═══════════ FACTURAS (bandeja) ═══════════ -->
         <div v-else-if="pVista === 'facturas'" class="space-y-3">
+          <!-- Compra con otra razón social: aviso fijo mientras falte facturar entre
+               compañías. Primero la venta interna (la compañía que compró emite el
+               CFDI), después la compra interna (la del proyecto registra ese CFDI). -->
+          <div v-if="facturasInternasPendientes.filas.length" class="rounded-xl bg-amber-50 ring-1 ring-amber-300 px-4 py-3 text-[12.5px] text-amber-900">
+            <p class="font-semibold text-[13px]">Falta facturar entre compañías · {{ fmtC(facturasInternasPendientes.monto) }} más IVA</p>
+            <p class="mt-0.5">
+              <template v-if="facturasInternasPendientes.venta">{{ facturasInternasPendientes.venta }} venta(s) interna(s) por facturar</template>
+              <template v-if="facturasInternasPendientes.venta && facturasInternasPendientes.compra"> y </template>
+              <template v-if="facturasInternasPendientes.compra">{{ facturasInternasPendientes.compra }} compra(s) interna(s) por registrar</template>
+              · OC {{ facturasInternasPendientes.ocs.join(", ") }}.
+            </p>
+            <p class="mt-0.5 text-amber-800">Primero la <b>venta interna</b> (la compañía que compró le emite el CFDI a la del proyecto); después la <b>compra interna</b> (la del proyecto registra ese mismo CFDI). Las dos las valida Dirección.</p>
+          </div>
           <div class="grid grid-cols-3 gap-px bg-surface-border rounded-xl overflow-hidden border border-surface-border">
-            <div class="bg-white p-4"><p class="p-meta">Por facturar</p><p class="text-[20px] font-semibold p-num mt-1">{{ fmtC(facturasTotales.porFacturar) }}</p><p class="p-meta">maquila recibida</p></div>
+            <div class="bg-white p-4"><p class="p-meta">Por facturar</p><p class="text-[20px] font-semibold p-num mt-1">{{ fmtC(facturasTotales.porFacturar) }}</p><p class="p-meta">{{ facturasTotales.porFacturarDetalle }}</p></div>
             <div class="bg-white p-4"><p class="p-meta">En borrador</p><p class="text-[20px] font-semibold p-num mt-1">{{ fmtC(facturasTotales.borrador) }}</p><p class="p-meta">{{ facturasTotales.nBorrador }} documento(s)</p></div>
             <div class="bg-white p-4"><p class="p-meta">Validadas</p><p class="text-[20px] font-semibold p-num mt-1">{{ fmtC(facturasTotales.validadas) }}</p></div>
           </div>
@@ -3279,6 +3299,19 @@
 
         <!-- Mientras carga, y si algo falló: estados propios, para no dejar nunca un
              "Preparando el documento…" eterno ni el documento del paso anterior. -->
+        <!-- Compra con otra razón social: aviso fijo de lo que falta facturar entre
+             compañías (se factura aparte, en la bandeja de Facturas). -->
+        <div
+          v-if="faltaFacturarInterno(grpPanelProv?.po)"
+          class="mb-4 rounded-lg bg-amber-50 ring-1 ring-amber-300 px-4 py-3 flex items-start justify-between gap-4"
+        >
+          <div class="text-[12.5px] text-amber-900">
+            <p class="font-semibold text-[13px]">Falta facturar entre compañías · {{ fmtC(faltaFacturarInterno(grpPanelProv.po).monto) }} más IVA</p>
+            <p class="mt-0.5">{{ textoFaltaFacturarInterno(grpPanelProv.po) }}</p>
+            <p class="mt-0.5 text-amber-800">El material ya es del proyecto, pero este proveedor no queda cerrado hasta que las dos facturas estén validadas. Se hacen en Bandejas › Facturas.</p>
+          </div>
+          <button data-libre type="button" class="p-btn-secondary h-8 text-[12.5px] flex-shrink-0" @click="irFacturasInternas">Ir a Facturas →</button>
+        </div>
         <VacioEstado v-if="panelProv.error" icono="alerta" titulo="No se pudo abrir el documento" :detalle="panelProv.error" />
         <p v-else-if="panelProv.cargando" class="p-meta">Preparando el documento…</p>
 
@@ -5595,6 +5628,13 @@ const porHacer = computed(() => {
       meta: `${fmtC(borradores.reduce((a, m) => a + Number(m.base_net_total || 0), 0))} subtotal`,
       donde: "Facturas", ir: () => irProduccion({ vista: "facturas" }) });
   }
+  const intPend = (compras.internas || []).filter((f) => f.factura?.docstatus !== 1);
+  if (intPend.length) {
+    const ocs = [...new Set(intPend.map((f) => f.purchase_order))];
+    out.push({ estado: "now", titulo: `Facturar entre compañías · ${intPend.length} factura(s) interna(s)`,
+      meta: `Venta y compra interna de ${ocs.join(", ")}`,
+      donde: "Facturas", ir: () => irProduccion({ vista: "facturas" }) });
+  }
   const maqPend = (compras.maquila || []).filter((m) => Number(m.pendiente_facturar || 0) > 0);
   if (maqPend.length) {
     out.push({ estado: "wait", titulo: `Facturar la maquila recibida de ${maqPend.length} taller(es)`,
@@ -5815,12 +5855,13 @@ const facturasTodas = computed(() => {
     const bloqueo = !venta && f.falta_venta && !fac ? "Primero valida la factura de venta interna de esta remisión." : "";
     const fila = {
       tipo: f.tipo, nombre: f.source_name, lotes: [f.lote_ref || ""],
-      estado: ds === 1 ? "fac" : fac ? "wait" : bloqueo ? "wait" : "off",
+      estado: ds === 1 ? "fac" : fac ? "wait" : bloqueo ? "wait" : "now",
+      oc: f.purchase_order,
       titulo: venta ? `${f.company} → ${f.contraparte}` : `${f.contraparte} → ${f.company}`,
       meta: juntar(fac?.name, venta ? `remisión ${f.source_name}` : `recibo interno ${f.source_name}`, f.purchase_order),
       importe: Number(f.monto || 0),
       pill: ds === 1 ? { estado: "fac", texto: "Validada" } : fac ? { estado: "wait", texto: "Borrador" }
-        : bloqueo ? { estado: "wait", texto: "Espera venta" } : { estado: "off", texto: "Sin factura" },
+        : bloqueo ? { estado: "wait", texto: "Espera venta" } : { estado: "now", texto: "Por facturar" },
       pendiente: ds !== 1 ? 1 : 0, bloqueo,
     };
     fila.ir = venta ? () => abrirVentaInterna(f) : () => abrirFacturaDesdeBandeja("Purchase Receipt", fila);
@@ -5848,13 +5889,43 @@ const facturasLote = computed(() => facturasTodas.value
   .sort((a, b) => (b.pendiente - a.pendiente) || (b.importe - a.importe)));
 const facTipoOpciones = computed(() => opcionesTipo(facturasLote.value, TIPO_FAC));
 const facturasFilas = computed(() => facturasLote.value.filter((f) => bandejaTipo.value === "__todos" || f.tipo === bandejaTipo.value));
+/** Compra con otra razón social: facturas entre compañías que faltan en el lote.
+ *  La venta y la compra interna son el MISMO CFDI desde cada compañía: el importe
+ *  por OC es uno solo (el mayor de los dos lados), no la suma. */
+const facturasInternasPendientes = computed(() => {
+  const filas = facturasLote.value.filter((f) => (f.tipo === "venta_interna" || f.tipo === "compra_interna") && f.estado !== "fac");
+  const porOc = {}, sinFacturaPorOc = {};
+  for (const f of filas) {
+    const k = f.oc || f.nombre;
+    const lado = f.tipo === "venta_interna" ? "venta" : "compra";
+    porOc[k] = porOc[k] || { venta: 0, compra: 0 };
+    porOc[k][lado] += Number(f.importe || 0);
+    // Las que ya tienen factura en borrador cuentan en «En borrador», no aquí.
+    if (f.pill.texto !== "Borrador") {
+      sinFacturaPorOc[k] = sinFacturaPorOc[k] || { venta: 0, compra: 0 };
+      sinFacturaPorOc[k][lado] += Number(f.importe || 0);
+    }
+  }
+  const unaVez = (m) => Object.values(m).reduce((a, x) => a + Math.max(x.venta, x.compra), 0);
+  return {
+    sinFactura: unaVez(sinFacturaPorOc),
+    filas,
+    venta: filas.filter((f) => f.tipo === "venta_interna").length,
+    compra: filas.filter((f) => f.tipo === "compra_interna").length,
+    ocs: Object.keys(porOc),
+    monto: unaVez(porOc),
+  };
+});
 // Los totales son del lote completo, no del tipo elegido.
 const facturasTotales = computed(() => {
   const compra = facturasLote.value.filter((f) => f.tipo !== "venta");
   const conFactura = (f) => f.pill.texto === "Borrador" || f.pill.texto === "Por completar";
+  const maquila = compra.filter((f) => f.tipo === "maquila" && f.estado !== "fac" && f.pill.texto !== "Por recibir")
+    .reduce((a, f) => a + f.importe, 0);
+  const internas = facturasInternasPendientes.value.sinFactura;
   return {
-    porFacturar: compra.filter((f) => f.tipo === "maquila" && f.estado !== "fac" && f.pill.texto !== "Por recibir")
-      .reduce((a, f) => a + f.importe, 0),
+    porFacturar: maquila + internas,
+    porFacturarDetalle: internas ? `maquila ${fmtC(maquila)} · entre compañías ${fmtC(internas)}` : "maquila recibida",
     borrador: compra.filter(conFactura).reduce((a, f) => a + f.importe, 0),
     nBorrador: compra.filter(conFactura).length,
     validadas: compra.filter((f) => f.estado === "fac").reduce((a, f) => a + f.importe, 0),
@@ -6177,10 +6248,31 @@ function caminoProveedor(grp, { conOpcionales = false } = {}) {
 function estadoProveedor(grp) {
   const po = grp.po;
   if (!po) return "off";
-  if (po.factura?.docstatus === 1) return "fac";
+  if (po.factura?.docstatus === 1) return po.interno?.facturacion?.pendientes ? "wait" : "fac";
   if (po.factura) return "wait";
   if (po.receipt_validated) return "ok";
   return "now";
+}
+/** Compra con otra razón social: lo que falta facturar entre compañías de la OC
+ *  (api/compra_intercompania.facturacion_interna_de_oc). Null si no falta nada. */
+function faltaFacturarInterno(po) {
+  const f = po?.interno?.facturacion;
+  return f && Number(f.pendientes) > 0 ? f : null;
+}
+/** Texto del aviso: qué factura falta y quién la hace. */
+function textoFaltaFacturarInterno(po) {
+  const f = faltaFacturarInterno(po);
+  if (!f) return "";
+  const de = po.interno.compania_compra, a = po.interno.compania_proyecto;
+  const partes = [];
+  if (Number(f.venta_pendientes)) partes.push(`${de} tiene que facturarle a ${a} (venta interna)`);
+  if (Number(f.compra_pendientes)) partes.push(`${a} tiene que registrar esa misma factura (compra interna)`);
+  return partes.join(" y ") + ".";
+}
+async function irFacturasInternas() {
+  const lote = loteActivo.value?.lote_ref;
+  cerrarPanelProveedor();
+  await irProduccion({ vista: "facturas", ...(lote ? { filtro_lote: lote } : {}) });
 }
 
 const panelProv = reactive({ abierto: false, supplier: "", tab: "oc", cargando: false, error: "" });

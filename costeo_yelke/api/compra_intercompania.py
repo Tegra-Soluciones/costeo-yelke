@@ -316,7 +316,31 @@ def estado_interno_oc(po) -> dict:
         "remision_completa": recibido_otra > TOL and recibido_otra - remitido_validado <= TOL
                              and remitido_validado >= pedido - 0.001 * max(pedido, 1),
         "interno_completo": interno > TOL and interno >= pedido - 0.001 * max(pedido, 1),
+        "facturacion": facturacion_interna_de_oc(po_doc.name),
     }
+
+
+def facturacion_interna_de_oc(po) -> dict:
+    """Lo que falta FACTURAR entre compañías de una OC comprada con otra razón social:
+    la venta interna (por cada remisión interna validada) y la compra interna (por
+    cada recibo interno validado) que todavía no tienen su factura validada. Es el
+    aviso de «queda pendiente facturar» del lote, del panel y de la bandeja."""
+    venta = compra = 0
+    monto_venta = monto_compra = 0.0
+    for dn in frappe.get_all("Delivery Note", filters={"oc_origen": po, "docstatus": 1},
+                             fields=["name", "base_net_total"]):
+        if not frappe.db.get_value("Sales Invoice Item", {"delivery_note": dn.name, "docstatus": 1}, "parent"):
+            venta += 1
+            monto_venta += flt(dn.base_net_total)
+    for pr in frappe.get_all("Purchase Receipt", filters={"oc_origen": po, "docstatus": 1},
+                             fields=["name", "base_net_total"]):
+        if not frappe.db.get_value("Purchase Invoice Item", {"purchase_receipt": pr.name, "docstatus": 1}, "parent"):
+            compra += 1
+            monto_compra += flt(pr.base_net_total)
+    # La venta y la compra interna son el MISMO CFDI visto desde cada compañía: el
+    # importe pendiente es uno solo (el mayor de los dos lados), no la suma.
+    return {"venta_pendientes": venta, "compra_pendientes": compra, "pendientes": venta + compra,
+            "monto": max(monto_venta, monto_compra)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
