@@ -201,6 +201,7 @@ override_doctype_class = {
 	"Purchase Order": "costeo_yelke.overrides.purchase_order_compania.PurchaseOrderYelke",
 	# Recibo con tolerancia de ±5 % contra la OC del costeo.
 	"Purchase Receipt": "costeo_yelke.overrides.purchase_receipt_tolerancia.PurchaseReceiptYelke",
+	"Purchase Invoice": "costeo_yelke.overrides.purchase_receipt_tolerancia.PurchaseInvoiceYelke",
 }
 
 # Document Events

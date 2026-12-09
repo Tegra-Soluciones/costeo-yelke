@@ -20,3 +20,19 @@ class PurchaseReceiptYelke(PurchaseReceipt):
                    for it in self.get("items") or [] if it.get("purchase_order")):
                 return
         return super().limits_crossed_error(args, item, qty_or_amount)
+
+
+from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import PurchaseInvoice  # noqa: E402
+
+
+class PurchaseInvoiceYelke(PurchaseInvoice):
+    """Factura de lo recibido con hasta 5 % más que la OC del costeo: ERPNext la
+    frena por «sobre-facturación» contra la OC. Lo que se factura ya viene acotado a
+    lo aceptado en los recibos (costeo_api._recortar_a_no_facturado)."""
+
+    def limits_crossed_error(self, args, item, qty_or_amount):
+        if args.get("target_dt") in ("Purchase Order Item", "Purchase Receipt Item", "Material Request Item"):
+            if any(frappe.db.get_value("Purchase Order", it.purchase_order, "costeo")
+                   for it in self.get("items") or [] if it.get("purchase_order")):
+                return
+        return super().limits_crossed_error(args, item, qty_or_amount)
