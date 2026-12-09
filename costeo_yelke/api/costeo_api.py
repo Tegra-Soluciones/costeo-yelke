@@ -8874,6 +8874,8 @@ def sub_get_flujo(po: str) -> dict:
 
     for sco_name in sco_names:
         sco = frappe.get_doc("Subcontracting Order", sco_name)
+        from costeo_yelke.api.envio_extra import info_envio as _ie
+        _info_envio = _ie(sco)
         entry = {
             "name": sco.name,
             "docstatus": sco.docstatus,
@@ -8908,6 +8910,8 @@ def sub_get_flujo(po: str) -> dict:
                         "Bin", {"item_code": r.rm_item_code, "warehouse": _sale_de(r.rm_item_code)},
                         "actual_qty")) if _sale_de(r.rm_item_code) else None,
                     **_envio(r.rm_item_code),
+                    # Mandar de más, hasta lo del proyecto (api/envio_extra.py).
+                    **_info_envio.get(r.rm_item_code, {}),
                 }
                 for r in (sco.supplied_items or [])
             ],
@@ -9829,6 +9833,9 @@ def sub_transferir_material(sco: str) -> dict:
         _redondear_a_paquete_envio(se_existing)
         _cuenta_diferencia_envio(se_existing)
         ajustado = _ajustar_a_existencia(se_existing, sco)
+        from costeo_yelke.api.envio_extra import aplicar_ajustes
+
+        aplicar_ajustes(se_existing, sco)  # mandar de más, lo elegido en el encargo
         se_existing.flags.ignore_permissions = True
         se_existing.save()
         return {"ok": True, "stock_entry": existing, "docstatus": 0,
@@ -9843,6 +9850,9 @@ def sub_transferir_material(sco: str) -> dict:
     _redondear_a_paquete_envio(se)
     _cuenta_diferencia_envio(se)
     ajustado = _ajustar_a_existencia(se, sco, ya_en_taller=descontado)
+    from costeo_yelke.api.envio_extra import aplicar_ajustes
+
+    aplicar_ajustes(se, sco)  # mandar de más, lo elegido en el encargo
     se.flags.ignore_permissions = True
     try:
         se.insert()

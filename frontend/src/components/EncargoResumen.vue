@@ -28,7 +28,22 @@
                 <div v-if="nombre(m.item_name || m.rm_item_code).sub" class="text-[10.5px] text-ink-light">{{ nombre(m.item_name || m.rm_item_code).sub }}</div>
               </td>
               <!-- Materiales en unidades cerradas: las fracciones son del reparto interno por pieza. -->
-              <td class="py-1.5 pr-2 text-right tabular-nums">{{ enCompra(m, m.required_qty) }}</td>
+              <td class="py-1.5 pr-2 text-right tabular-nums">
+                <!-- Se le puede mandar más que lo del encargo (toda la tela del recibo del
+                     proyecto), hasta lo que tiene el proyecto (api/envio_extra.py). -->
+                <template v-if="editableEnvio && !enviado && m.tope_proyecto != null">
+                  <input type="number" min="0" step="any" class="field-input text-right w-24 ml-auto"
+                         :value="aCompra(m, m.envio_ajuste != null ? m.envio_ajuste : m.required_qty)"
+                         @change="(e) => cambiarEnvio(m, e.target.value)" />
+                  <span class="block text-[10.5px] text-ink-light whitespace-nowrap mt-0.5" :title="'Lo que queda del proyecto según sus recibos de compra, menos lo ya enviado a talleres'">
+                    encargo {{ enCompra(m, m.required_qty) }} · máx. {{ num(aCompra(m, Math.max(m.tope_proyecto, m.required_qty))) }}
+                  </span>
+                </template>
+                <template v-else>
+                  {{ enCompra(m, m.envio_ajuste != null ? m.envio_ajuste : m.required_qty) }}
+                  <span v-if="m.envio_ajuste != null && !enviado" class="block text-[10.5px] text-amber-700 whitespace-nowrap">encargo {{ enCompra(m, m.required_qty) }}</span>
+                </template>
+              </td>
               <td class="py-1.5 pl-2 text-ink-muted text-[11px]">
                 <template v-if="m.uom_envio">{{ m.uom_envio }}<span class="block text-[10.5px] text-ink-light whitespace-nowrap">{{ entero(m.required_qty) }} {{ m.stock_uom }}</span></template>
                 <template v-else>{{ m.stock_uom }}</template>
@@ -122,7 +137,20 @@ const props = defineProps({
   importe: { type: Number, default: 0 },
   // {código de pieza: nombre real} -- «PUNOS» -> «PUÑOS» (el código pierde la ñ).
   nombresPieza: { type: Object, default: () => ({}) },
+  // Se puede cambiar cuánto material se le manda (más que el encargo, tope del proyecto).
+  editableEnvio: { type: Boolean, default: false },
 });
+const emit = defineEmits(["ajustar-envio"]);
+/** stock -> unidad en que se muestra (Rollo de 100 m, etc.). */
+function aCompra(m, v) {
+  const q = (Number(v) || 0) / (m.uom_envio ? (Number(m.factor_envio) || 1) : 1);
+  return Math.round(q * 1000) / 1000;
+}
+function cambiarEnvio(m, valor) {
+  const q = Number(valor);
+  if (!Number.isFinite(q) || q < 0) return;
+  emit("ajustar-envio", m.rm_item_code, q * (m.uom_envio ? (Number(m.factor_envio) || 1) : 1));
+}
 
 const enviado = computed(() => !!props.sco?.transfer?.done);
 

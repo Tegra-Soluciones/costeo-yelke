@@ -202,6 +202,8 @@ override_doctype_class = {
 	# Recibo con tolerancia de ±5 % contra la OC del costeo.
 	"Purchase Receipt": "costeo_yelke.overrides.purchase_receipt_tolerancia.PurchaseReceiptYelke",
 	"Purchase Invoice": "costeo_yelke.overrides.purchase_receipt_tolerancia.PurchaseInvoiceYelke",
+	# Envío a taller con más materia prima que el encargo, hasta lo del proyecto.
+	"Stock Entry": "costeo_yelke.overrides.stock_entry_envio.StockEntryYelke",
 }
 
 # Document Events

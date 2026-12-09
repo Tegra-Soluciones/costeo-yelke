@@ -2750,7 +2750,7 @@
                     </div>
                     </div>
                   </details>
-                  <EncargoResumen :sco="scoSel" :materiales="materialesSco" :piezas="piezasSco" :servicios="serviciosSco" :importe="importeSco" :nombres-pieza="nombrePorSlug" />
+                  <EncargoResumen :sco="scoSel" :materiales="materialesSco" :piezas="piezasSco" :servicios="serviciosSco" :importe="importeSco" :nombres-pieza="nombrePorSlug" :editable-envio="puedeAjustarEnvio" @ajustar-envio="ajustarEnvio" />
 
                   <!-- Los costos adicionales de la orden de subcontratación NO los copia ERPNext al
                        recibo: nunca llegaban al inventario ni a cuentas por pagar. Los fletes se
@@ -2880,7 +2880,7 @@
                   <div class="p-panel p-4">
                     <p v-if="!transDoc" class="p-meta mb-3">Crea el movimiento de materia prima (Stock Entry · Enviar a subcontratista) hacia el almacén del taller. Se crea en <b>borrador</b> para que ajustes almacenes y lo valides.</p>
                     <p v-if="scoSel" class="p-eyebrow mb-2">Lo que se le manda · según el encargo {{ scoSel.name }}</p>
-                    <EncargoResumen v-if="scoSel" :sco="scoSel" :materiales="materialesSco" :piezas="piezasSco" :servicios="serviciosSco" :importe="importeSco" :nombres-pieza="nombrePorSlug" />
+                    <EncargoResumen v-if="scoSel" :sco="scoSel" :materiales="materialesSco" :piezas="piezasSco" :servicios="serviciosSco" :importe="importeSco" :nombres-pieza="nombrePorSlug" :editable-envio="puedeAjustarEnvio" @ajustar-envio="ajustarEnvio" />
                     <p v-else class="prod-empty">Selecciona el encargo para ver qué se le va a mandar al taller.</p>
                     <p v-if="!transDoc" class="p-meta mt-3">Al enviar, el recibo queda listo para que confirmes cuánto entregó el taller.</p>
                   </div>
@@ -5156,7 +5156,7 @@ const {
   selectReciboLote, nuevoReciboLote, loadRecibo, guardarRecibo, validarRecibo,
   subOcs, subPo, subItems, subForm, subValidated,
   loadSubcontratos, crearSubcontratos, selectSub, loadSub, guardarSub, validarSub, revisarSub,
-  flujo, scoActivo, scoSel, scoValidated, materialesSco, piezasSco, serviciosSco, importeSco, scoForm, scoCostos, selectSco,
+  flujo, scoActivo, scoSel, scoValidated, materialesSco, piezasSco, serviciosSco, importeSco, scoForm, scoCostos, selectSco, loadFlujo,
   guardarSco, validarSco, addCosto, removeCosto,
   transDoc, transForm, transCostos, transValidated, transferDone, transferirMaterial, guardarTrans, validarTransferencia,
   talleresSaldo, devolverMaterialTaller,
@@ -9441,6 +9441,22 @@ async function devolverRechazado() {
     showToast(`Devolución al proveedor registrada: ${r.name}`);
   } catch (e) { showToast(e.message || "No se pudo registrar la devolución", "error"); }
   finally { advancing.value = false; }
+}
+/** Mandar al taller más materia prima que el encargo, hasta lo del proyecto
+ *  (api/envio_extra.py): editable con el encargo validado y antes de enviar. */
+const puedeAjustarEnvio = computed(() => !!scoSel.value && Number(scoSel.value.docstatus) === 1
+  && !scoSel.value.transfer?.done && puedeEditar("talleres"));
+async function ajustarEnvio(rm_item_code, qty) {
+  if (!scoSel.value) return;
+  advancing.value = true;
+  try {
+    await call("costeo_yelke.api.envio_extra.guardar_envio_material", { sco: scoSel.value.name, rm_item_code, qty });
+    if (subPo.value?.name) await loadFlujo(subPo.value.name);
+    showToast("Cantidad a enviar actualizada");
+  } catch (e) {
+    showToast(e.message || "No se pudo cambiar la cantidad", "error");
+    if (subPo.value?.name) await loadFlujo(subPo.value.name);
+  } finally { advancing.value = false; }
 }
 async function crearFacturaInline() {
   await generarFacturaCompra();
