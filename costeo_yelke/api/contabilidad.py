@@ -344,6 +344,15 @@ def validar_recepcion_contra_oc(doc, method=None):
     for it in doc.items:
         if it.get("purchase_order_item") and it.get("purchase_order"):
             por_fila.setdefault(it.purchase_order_item, []).append(it)
+    # En BORRADOR solo se avisa: la cantidad capturada se queda como la puso la persona
+    # (si la corrige, no queda un rechazado viejo). El reparto aceptado / rechazado se
+    # hace AL VALIDAR (el validate del submit ya trae docstatus 1).
+    al_validar = doc.docstatus == 1
+    if not al_validar:
+        for it in doc.items:
+            if flt(it.rejected_qty):
+                it.rejected_qty = 0
+                it.received_qty = flt(it.qty)
     reclamos = []
     for po_item, filas in por_fila.items():
         po = filas[0].purchase_order
@@ -365,6 +374,11 @@ def validar_recepcion_contra_oc(doc, method=None):
                 libre -= acepta
                 continue
             sobra = acepta - libre
+            if not al_validar:
+                libre = 0.0
+                reclamos.append(_("{0}: capturaste {1} {2} más del {3} % permitido (OC {4} pide {5}). Al validar se aceptan hasta el {3} % y lo demás queda como rechazado para devolver.").format(
+                    f.item_name or f.item_code, round(sobra, 3), f.stock_uom, TOLERANCIA_RECEPCION_PCT, po, round(pedido, 3)))
+                continue
             nueva = flt(libre / cf, f.precision("qty"))
             exceso = flt(f.qty) - nueva
             f.qty = nueva
@@ -382,7 +396,7 @@ def validar_recepcion_contra_oc(doc, method=None):
             doc.reclamacion_proveedor = "\n".join(reclamos)
         elif not any(flt(i.rejected_qty) > 0 for i in doc.items):
             doc.reclamacion_proveedor = None
-    if reclamos:
+    if reclamos and al_validar:
         doc.rejected_warehouse = doc.rejected_warehouse or _almacen_devoluciones(doc.company)
         doc.calculate_taxes_and_totals()
 
