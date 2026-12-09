@@ -11643,6 +11643,10 @@ def get_documento_compra(doctype: str, name: str) -> dict:
             "enviar_a_direccion": it.get("enviar_a_direccion") or "",
             "enviar_a_compania": cint(it.get("enviar_a_compania")),
             "forma_envio": it.get("forma_envio") or ("Recolección" if cint(it.get("recoge_compania")) else ""),
+            # Pedir hasta 5 % más (api/excedente_oc.py): lo propuesto, en unidades de stock.
+            "stock_qty_propuesta": flt(it.get("stock_qty_propuesta")),
+            "stock_uom": it.get("stock_uom") or "",
+            "paquete": bool(doctype == "Purchase Order" and _es_compra_por_paquete(it.item_code, it.uom)),
         })
 
     return {
@@ -11712,6 +11716,8 @@ def get_documento_compra(doctype: str, name: str) -> dict:
         "consumo": _consumo_doc(doc),
         # «Compra con» (api/compra_intercompania.py): compañía con la que se emite la OC.
         "compra_con": _compra_con_doc(doc),
+        "is_subcontracted": cint(doc.get("is_subcontracted")),
+        "excedente_material": doc.get("excedente_material") or "",
         "enviar_a_taller": doc.get("enviar_a_taller") or "",
         "enviar_a_direccion": doc.get("enviar_a_direccion") or "",
         "items": items,

@@ -238,6 +238,13 @@ def _resumen_compra(doc):
         if respaldo:
             resumen.append(_t(_("Respaldo"), ", ".join(respaldo)))
     alertas = []
+    if doc.doctype == "Purchase Order" and (doc.get("excedente_material") or "").strip():
+        # Pide más material que lo propuesto (api/excedente_oc.py, tope 5 %): es justo
+        # lo que quien aprueba tiene que ver.
+        from costeo_yelke.api.excedente_oc import renglones_excedente, texto_excedente
+
+        for f in renglones_excedente(doc):
+            alertas.append({"tono": "wait", "texto": _("Pide más material: ") + texto_excedente([f])})
     if (doc.doctype == "Purchase Invoice" and doc.meta.has_field("factura_pdf") and not doc.get("factura_pdf")
             and not frappe.db.get_value("Supplier", doc.supplier, "sin_alta_sat")):  # sin alta en el SAT: no emite factura
         alertas.append({"tono": "bad", "texto": _("Falta el PDF de la factura. Sin él no se puede aprobar.")})

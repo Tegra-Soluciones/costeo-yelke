@@ -173,6 +173,10 @@
         </div>
       </details>
 
+      <!-- Pide más material que lo propuesto: se avisa aquí y va en la validación. -->
+      <div v-if="hayExcedente" class="mb-2 rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-[12px] text-amber-900">
+        <b>Pides más material que lo propuesto.</b> Hasta 5 % por material; al mandarla a validación, Dirección ve qué material, cuánto más y el porcentaje.
+      </div>
       <table class="w-full text-sm mt-3">
         <thead><tr class="text-left text-xs font-semibold text-ink-light border-b border-surface-border"><th class="py-2">Artículo</th><th class="py-2 w-20 text-right">Cant.</th><th class="py-2 w-16">UOM</th><th v-if="hasRate" class="py-2 w-24 text-right">Precio<span v-if="doc.currency && doc.currency !== doc.company_currency"> {{ doc.currency }}</span></th><th v-if="conImportes" class="py-2 w-28 text-right">Importe</th><th v-if="showWarehouse && !conImportes" class="py-2">Almacén</th></tr></thead>
         <tbody>
@@ -193,7 +197,16 @@
                 @click="abrirMultiploCompra(it)"
               >UDM y múltiplos…</button>
             </td>
-            <td class="py-1.5 pr-2"><input v-if="!isValidated && editableQty && !agrupaPiezas" v-model.number="it.qty" type="number" min="0" class="field-input text-right" /><span v-else class="block text-right">{{ it.qty }}</span></td>
+            <td class="py-1.5 pr-2 align-top"><input v-if="!isValidated && editableQty && !agrupaPiezas" v-model.number="it.qty" type="number" min="0" class="field-input text-right" /><span v-else class="block text-right">{{ it.qty }}</span>
+              <!-- Pedir más que lo propuesto (api/excedente_oc.py): hasta 5 %, con validación. -->
+              <span v-if="excedenteDe(it)" class="block text-right text-[11px] leading-tight mt-0.5 whitespace-nowrap"
+                    :class="excedenteDe(it).pasa ? 'text-red-600 font-medium' : excedenteDe(it).extra > 0 ? 'text-amber-700' : 'text-ink-light'"
+                    :title="`Propuesto: ${fmtN(it.stock_qty_propuesta)} ${it.stock_uom}. Se puede pedir hasta ${fmtN(excedenteDe(it).tope)} ${it.stock_uom} (+5 %).`">
+                <template v-if="excedenteDe(it).pasa">Máx. +5 %</template>
+                <template v-else-if="excedenteDe(it).extra > 0">+{{ fmtN(excedenteDe(it).extra) }} {{ it.stock_uom }} · +{{ excedenteDe(it).pct }} %</template>
+                <template v-else>propuesto {{ fmtN(it.stock_qty_propuesta / (Number(it.conversion_factor) || 1)) }}</template>
+              </span>
+            </td>
             <td class="py-1.5 pr-2">
               <LinkInput
                 v-if="!isValidated && editableUom && !agrupaPiezas"
@@ -453,6 +466,21 @@ const FORMAS_ENVIO = [
   { valor: "Entrega del proveedor", etiqueta: "Entrega del proveedor", ayuda: "El proveedor lo entrega con sus propias unidades" },
 ];
 const conEnvio = computed(() => !!props.doc.envio_taller && !agrupaPiezas.value);
+/** Pedir más que lo propuesto (api/excedente_oc.py), en unidades de stock. */
+const TOPE_EXCEDENTE = 5;
+function excedenteDe(it) {
+  if (props.doc?.doctype !== "Purchase Order" || props.doc?.is_subcontracted) return null;
+  const prop = Number(it.stock_qty_propuesta) || 0;
+  if (prop <= 0) return null;
+  const cf = Number(it.conversion_factor) || 1;
+  const pedido = (Number(it.qty) || 0) * cf;
+  let tope = prop * (1 + TOPE_EXCEDENTE / 100);
+  if (it.paquete && cf > 1) tope = Math.max(tope, Math.ceil(prop / cf - 1e-6) * cf);
+  const extra = pedido - prop;
+  return { extra: extra > 1e-6 ? extra : 0, pct: Math.round((extra / prop) * 1000) / 10, tope, pasa: pedido > tope + 1e-6 };
+}
+const hayExcedente = computed(() => (props.items || []).some((it) => (excedenteDe(it)?.extra || 0) > 0));
+const fmtN = (n) => Number(n || 0).toLocaleString("es-MX", { maximumFractionDigits: 3 });
 const colsTabla = computed(() => 3 + (hasRate.value ? 1 : 0) + (props.conImportes ? 1 : 0) + (props.showWarehouse && !props.conImportes ? 1 : 0));
 const textoDestino = (it) => {
   if (it.enviar_a_taller) return tallerDe(it.enviar_a_taller)?.supplier_name || it.enviar_a_taller;

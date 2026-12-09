@@ -271,6 +271,10 @@ for _dt in ("Purchase Order", "Purchase Receipt", "Purchase Invoice"):
 		# Flete que cobra el mismo proveedor: su IVA, si lo cobra (api/fletes.py).
 		"costeo_yelke.api.fletes.ajustar_iva_flete"]
 
+# Pedir hasta 5 % más material en la OC de materia prima (api/excedente_oc.py).
+doc_events["Purchase Order"]["validate"] = list(doc_events["Purchase Order"]["validate"]) + [
+	"costeo_yelke.api.excedente_oc.al_validar_oc"]
+
 # Préstamo de permisos: el Perfil de Rol reescribe los roles al guardar el usuario;
 # esto vuelve a poner los prestados mientras sigan vigentes (api/permisos_temporales.py).
 doc_events.setdefault("User", {})["validate"] = [

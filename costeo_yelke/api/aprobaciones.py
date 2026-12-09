@@ -462,11 +462,14 @@ def al_revisar(doctype, name):
         # Quien revisa también puede aprobar (p. ej. Producción revisa y valida de un
         # jalón las OC a taller): avisarle al CEO de algo que ya se va a validar es ruido.
         return
+    from costeo_yelke.api.excedente_oc import nota_para_aviso
+
+    sufijo, nota = nota_para_aviso(doctype, name)
     _avisar(
         _aprobadores(),
-        _("{0} revisó {1}. Ya puedes aprobarla.").format(_nombre(frappe.session.user), _describir(doc)),
+        _("{0} revisó {1}. Ya puedes aprobarla.").format(_nombre(frappe.session.user), _describir(doc)) + sufijo,
         doctype, name,
-        mensaje=_("Enviada por {0}.").format(_nombre(_autor(doc))),
+        mensaje=_("Enviada por {0}.").format(_nombre(_autor(doc))) + ("\n\n" + nota if nota else ""),
         ruta=_ruta_panel(doctype, name),
         boton=_("Abrir en el panel"),
     )
@@ -532,11 +535,14 @@ def enviar_a_aprobacion(doctype: str, name: str, comentario: str = None) -> dict
         destino, accion = _revisores(), _("a revisión")
     else:
         destino, accion = _aprobadores(), _("a aprobación")
+    from costeo_yelke.api.excedente_oc import nota_para_aviso
+
+    sufijo, nota = nota_para_aviso(doctype, name)
     _avisar(
         destino,
-        f"{quien} {verbo} {accion} {_describir(doc)}",
+        f"{quien} {verbo} {accion} {_describir(doc)}{sufijo}",
         doctype, name,
-        mensaje=(comentario or "").strip(),
+        mensaje="\n\n".join(x for x in [(comentario or "").strip(), nota] if x),
         ruta=_ruta_panel(doctype, name),
         boton=_("Abrir en el panel"),
     )
@@ -721,6 +727,7 @@ _CAMPOS_POR_DOCTYPE = {
     "Sales Order": ["company", "customer", "customer_name", "grand_total", "currency", "costeo", "total_qty",
                     "delivery_date", "oc_cliente_archivo"],
     "Purchase Order": ["company", "supplier", "supplier_name", "grand_total", "currency", "is_subcontracted", "costeo",
+                       "excedente_material",
                        "schedule_date", "revisado_por_yelke", "revisado_en_yelke"],
     "Purchase Invoice": ["company", "supplier", "supplier_name", "grand_total", "currency", "bill_no", "posting_date",
                          "factura_pdf"],
@@ -824,7 +831,9 @@ def _tarjetas(doctype, filas):
                      revisado_por=f.revisado_por_yelke,
                      revisado_por_nombre=nombres_usuario.get(f.revisado_por_yelke, f.revisado_por_yelke)
                      if f.revisado_por_yelke else None,
-                     revisado_en=f.revisado_en_yelke)
+                     revisado_en=f.revisado_en_yelke,
+                     # Pide más material que lo propuesto (api/excedente_oc.py, tope 5 %).
+                     excedente=(f.get("excedente_material") or "").strip() or None)
         elif doctype == "Purchase Invoice":
             t.update(tipo="fc", titulo=f.supplier_name or f.supplier, monto=f.grand_total,
                      sub=extra.get(f.name, "") + (f" · {f.bill_no}" if f.bill_no else ""), contexto=None)
