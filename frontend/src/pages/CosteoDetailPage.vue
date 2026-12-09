@@ -3148,18 +3148,28 @@
                 <option v-for="o in facTipoOpciones" :key="o.valor" :value="o.valor">{{ o.texto }} ({{ o.conteo }})</option>
               </select></label>
           </div>
-          <div v-if="facturasFilas.length" class="p-panel">
-            <FilaLista
-              v-for="(f, i) in facturasFilas" :key="i" :estado="f.estado" :titulo="f.titulo" :meta="f.meta"
-              @abrir="f.ir()"
-            >
-              <template #derecha>
-                <span class="w-32 flex-shrink-0 text-right text-[11.5px] text-ink-muted whitespace-nowrap">{{ TIPO_FAC[f.tipo] }}</span>
-                <span class="p-num text-[13px] w-28 text-right">{{ fmtC(f.importe) }}</span>
-                <Pill :estado="f.pill.estado" :texto="f.pill.texto" ancho="w-24" />
-              </template>
-            </FilaLista>
-          </div>
+          <!-- Dos grupos en la misma lista: las de la operación (proveedores, talleres,
+               fletes, cliente) y, separadas, las internas entre compañías. -->
+          <template v-if="facturasFilas.length"><template v-for="g in facturasGrupos" :key="g.clave">
+            <div v-if="g.filas.length">
+              <div v-if="g.titulo" class="flex items-baseline justify-between gap-3 mt-5 mb-2">
+                <h2 class="p-eyebrow">{{ g.titulo }} <span class="text-ink-light font-normal">· {{ g.filas.length }}</span></h2>
+                <p class="p-meta">{{ g.ayuda }}</p>
+              </div>
+              <div class="p-panel">
+                <FilaLista
+                  v-for="(f, i) in g.filas" :key="i" :estado="f.estado" :titulo="f.titulo" :meta="f.meta"
+                  @abrir="f.ir()"
+                >
+                  <template #derecha>
+                    <span class="w-32 flex-shrink-0 text-right text-[11.5px] text-ink-muted whitespace-nowrap">{{ TIPO_FAC[f.tipo] }}</span>
+                    <span class="p-num text-[13px] w-28 text-right">{{ fmtC(f.importe) }}</span>
+                    <Pill :estado="f.pill.estado" :texto="f.pill.texto" ancho="w-24" />
+                  </template>
+                </FilaLista>
+              </div>
+            </div>
+          </template></template>
           <VacioEstado v-else icono="factura" titulo="Sin facturas con este filtro" detalle="Aquí aparecen las de material, maquila, fletes y la de venta al cliente." />
         </div>
 
@@ -5889,6 +5899,24 @@ const facturasLote = computed(() => facturasTodas.value
   .sort((a, b) => (b.pendiente - a.pendiente) || (b.importe - a.importe)));
 const facTipoOpciones = computed(() => opcionesTipo(facturasLote.value, TIPO_FAC));
 const facturasFilas = computed(() => facturasLote.value.filter((f) => bandejaTipo.value === "__todos" || f.tipo === bandejaTipo.value));
+const ES_INTERNA = (f) => f.tipo === "venta_interna" || f.tipo === "compra_interna";
+/** La lista de la bandeja en dos grupos: la operación y, aparte, las internas entre
+ *  compañías (compra con otra razón social). Sin internas, una sola lista sin títulos. */
+const facturasGrupos = computed(() => {
+  // Por OC, en pareja: primero la venta y luego la compra de la misma OC; arriba las
+  // OC con algo pendiente.
+  const pendOc = {};
+  for (const f of facturasFilas.value.filter(ES_INTERNA)) pendOc[f.oc] = (pendOc[f.oc] || 0) + f.pendiente;
+  const internas = facturasFilas.value.filter(ES_INTERNA).sort((a, b) =>
+    (pendOc[b.oc] - pendOc[a.oc]) || String(b.oc).localeCompare(String(a.oc))
+    || (a.tipo === "venta_interna" ? 0 : 1) - (b.tipo === "venta_interna" ? 0 : 1));
+  const operacion = facturasFilas.value.filter((f) => !ES_INTERNA(f));
+  if (!internas.length) return [{ clave: "op", titulo: "", filas: operacion }];
+  return [
+    { clave: "op", titulo: operacion.length ? "De la operación" : "", ayuda: "Proveedores, talleres, fletes y cliente", filas: operacion },
+    { clave: "int", titulo: "Entre compañías", ayuda: "Venta interna y compra interna: el mismo CFDI en cada compañía", filas: internas },
+  ];
+});
 /** Compra con otra razón social: facturas entre compañías que faltan en el lote.
  *  La venta y la compra interna son el MISMO CFDI desde cada compañía: el importe
  *  por OC es uno solo (el mayor de los dos lados), no la suma. */
