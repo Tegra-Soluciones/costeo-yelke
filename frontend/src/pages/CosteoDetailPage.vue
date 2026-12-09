@@ -3392,6 +3392,24 @@
 
         <!-- Factura del proveedor (solo en su paso: en los demás no va el recuadro) -->
         <template v-if="panelProv.tab === 'factura'">
+        <!-- Facturas de esta OC (una general, una por recibo o anticipada): se abre la
+             que se toque. Lo que falta por facturar sale abajo, con sus botones. -->
+        <div v-if="facturacionProv && (facturacionProv.facturas.length > 1 || facturacionProv.por_facturar > 0.000001 && facturacionProv.facturas.length)"
+             class="mb-3 rounded-lg ring-1 ring-surface-border px-3 py-2 text-[12.5px]">
+          <p class="font-medium text-ink mb-1">Facturas de esta orden</p>
+          <button v-for="f in facturacionProv.facturas" :key="f.name" type="button" data-libre
+                  class="flex w-full items-center gap-2 py-0.5 text-left hover:text-brand-700"
+                  :class="pinvDoc?.name === f.name ? 'font-semibold' : ''" @click="abrirFacturaDeOc(f.name)">
+            <span class="font-mono">{{ f.name }}</span>
+            <span v-if="f.bill_no" class="text-ink-muted">· {{ f.bill_no }}</span>
+            <span v-if="f.anticipada" class="text-ink-muted">· anticipada</span>
+            <span class="ml-auto tabular-nums">{{ fmtC(f.grand_total) }}</span>
+            <Pill :estado="f.docstatus === 1 ? 'fac' : 'wait'" :texto="f.docstatus === 1 ? 'Validada' : 'Borrador'" />
+          </button>
+          <p v-if="facturacionProv.por_facturar > 0.000001" class="mt-1 text-amber-800">
+            Falta facturar {{ fmtCantidad(facturacionProv.por_facturar) }}<template v-if="facturacionProv.sin_recibir_por_facturar > 0.000001"> ({{ fmtCantidad(facturacionProv.sin_recibir_por_facturar) }} todavía sin recibir)</template>.
+          </p>
+        </div>
         <!-- Con documento Y bloqueo: se ve, pero el pie no trae acciones. -->
         <p v-if="panelFactura.bloqueo && pinvDoc" class="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-[12.5px] text-amber-900 mb-3">
           ⏳ {{ panelFactura.bloqueo }}
@@ -6622,9 +6640,9 @@ const pasosPanelProv = computed(() => {
     remision: po?.hay_recibo_validado ? "" : "Primero valida el recibo de compra",
     interno: Number(po?.interno?.remitido_validado) > 0 ? "" : "Primero valida la remisión interna",
     // La factura se registra cuando llegó TODO lo de la orden, no con una entrega parcial.
-    factura: po?.recibido_completo || po?.factura ? ""
-      : po?.hay_recibo_validado ? `Falta recibir ${fmtCantidad(po.pendiente_recibir)}; la factura se registra cuando llegue todo`
-      : "Primero valida el recibo de compra",
+    // Se factura por recibo, de todos los recibos o ANTICIPADA (antes del material):
+    // basta con la OC validada (crear_factura_compra, modo).
+    factura: po?.docstatus === 1 ? "" : "Primero valida la orden de compra",
   };
   return caminoProveedor(grp, { conOpcionales: true }).map((x) => {
     const permitido = x.clave === "factura" ? puedeVer("facturas") : puedeVer("materia") || puedeVer("envios");
@@ -6719,8 +6737,7 @@ const accionesPanelProv = computed(() => {
   if (panelProv.error) return [pri("Reintentar", () => irPasoProveedor(panelProv.tab))];
   if (panelProvSoloLectura.value) return [];
   if (panelProv.tab === "factura") {
-    if (!pinvDoc.value) return [pri("Crear factura de compra", crearFacturaInline)];
-    if (pinvValidated.value) return [];
+    if (!pinvDoc.value || pinvValidated.value) return opcionesFactura();
     if (!validaDirecto(pinvDoc.value.name) || enAprobacion(pinvDoc.value.name)) return [sec("Guardar", guardarPinv)];
     return [sec("Guardar", guardarPinv), pri("Validar factura", validarFacturaInline)];
   }
@@ -7863,10 +7880,16 @@ async function toggleLoteDoc(lote, grp, tab, { crear = false } = {}) {
     // cuando lo pidió el botón.
     if (grp.po?.docstatus === 1 && (grp.po.receipt || crear)) await selectReciboLote(grp.po);
   } else if (tab === "factura") {
-    // Con varios recibos, la factura junta todos los validados sin facturar (ver
-    // crear_factura_compra): cualquiera de ellos sirve de punto de partida.
+    // Se abre la factura en borrador o la última; si no hay, el pie ofrece las
+    // opciones (todos los recibos, un recibo, anticipada -- opcionesFactura).
+    const fb = grp.po?.facturacion;
+    const f = fb?.facturas?.find((x) => x.docstatus === 0) || fb?.facturas?.[fb.facturas.length - 1];
     const fuente = grp.po?.ultimo_recibo_validado || grp.po?.receipt?.name;
-    if (fuente) await abrirFacturaFuente("Purchase Receipt", fuente, grp.supplier);
+    pinvSel.value = fuente
+      ? { source_doctype: "Purchase Receipt", source_name: fuente, supplier_name: grp.supplier, pendiente: 0 }
+      : { source_doctype: "Purchase Order", source_name: grp.po?.name, supplier_name: grp.supplier, pendiente: 0 };
+    pinvDoc.value = null;
+    if (f) await loadPinv(f.name);
   }
 }
 
@@ -9351,6 +9374,41 @@ async function abrirFacturaFuente(source_doctype, source_name, supplier_name) {
     || (interna ? { name: interna.source_name, supplier_name: interna.contraparte, base_net_total: interna.monto, invoice: interna.factura } : null);
   if (fila) await selectCompra(source_doctype, fila);
   else { pinvSel.value = { source_doctype, source_name, supplier_name, pendiente: 0 }; pinvDoc.value = null; }
+}
+/** Facturación de la OC del proveedor abierto (costeo_api.facturacion_oc). */
+const facturacionProv = computed(() => grpPanelProv.value?.po?.facturacion || null);
+/** Botones del paso Factura cuando no hay borrador abierto: una factura de todos los
+ *  recibos sin facturar, la de un solo recibo, o la anticipada (antes del material). */
+function opcionesFactura() {
+  const fb = facturacionProv.value;
+  const po = grpPanelProv.value?.po;
+  if (!fb || !po || !(fb.por_facturar > 0.000001)) return [];
+  const rs = fb.recibos_sin_facturar || [];
+  const out = [];
+  if (rs.length > 1) {
+    out.push(pri(`Una factura de los ${rs.length} recibos`, () => crearFacturaModo("todos", "Purchase Receipt", rs[0].name)));
+    out.push(sec(`Solo el recibo ${rs[0].name}`, () => crearFacturaModo("recibo", "Purchase Receipt", rs[0].name)));
+  } else if (rs.length === 1) {
+    out.push(pri(`Registrar factura del recibo ${rs[0].name}`, () => crearFacturaModo("recibo", "Purchase Receipt", rs[0].name)));
+  }
+  if (fb.sin_recibir_por_facturar > 0.000001) {
+    out.push((out.length ? sec : pri)("Factura anticipada (antes del material)", () => crearFacturaModo("anticipada", "Purchase Order", po.name)));
+  }
+  return out;
+}
+async function crearFacturaModo(modo, source_doctype, source_name) {
+  advancing.value = true;
+  try {
+    const r = await call("costeo_yelke.api.costeo_api.crear_factura_compra", { source_doctype, source_name, modo });
+    pinvSel.value = { source_doctype, source_name, supplier_name: panelProv.supplier, pendiente: 0 };
+    await loadLotesProduccion();
+    if (r.name) await loadPinv(r.name);
+    showToast(modo === "anticipada" ? "Factura anticipada en borrador" : "Factura de compra en borrador");
+  } catch (e) { showToast(e.message || "No se pudo registrar la factura", "error"); }
+  finally { advancing.value = false; }
+}
+async function abrirFacturaDeOc(name) {
+  await loadPinv(name);
 }
 async function crearFacturaInline() {
   await generarFacturaCompra();

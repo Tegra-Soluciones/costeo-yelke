@@ -3916,6 +3916,92 @@ def _maquila_pendiente_de_facturar(po):
     ), 2)
 
 
+def _borrador_factura_de_oc(po):
+    """Factura de compra en borrador de una OC de materia prima (por recibo o anticipada)."""
+    r = frappe.db.sql("""select pii.parent from `tabPurchase Invoice Item` pii
+        left join `tabPurchase Receipt Item` pri on pri.name = pii.pr_detail
+        where pii.docstatus = 0 and (pii.purchase_order = %s or pri.purchase_order = %s) limit 1""", (po, po))
+    return r[0][0] if r else None
+
+
+def _facturado_por_po_detail(po_details, excepto=None):
+    """{po_detail: qty ya facturada (borrador o validada)} en la UDM de la OC."""
+    if not po_details:
+        return {}
+    filas = frappe.db.sql("""select coalesce(pii.po_detail, pri.purchase_order_item) as pod, sum(pii.qty)
+        from `tabPurchase Invoice Item` pii
+        left join `tabPurchase Receipt Item` pri on pri.name = pii.pr_detail
+        where pii.docstatus < 2 and pii.parent != %s
+          and coalesce(pii.po_detail, pri.purchase_order_item) in %s
+        group by pod""", (excepto or "", tuple(po_details)))
+    return {r[0]: flt(r[1]) for r in filas}
+
+
+def _recortar_a_no_facturado(pinv):
+    """Cada renglón de la factura, a lo que su renglón de la OC todavía no tiene
+    facturado: una anticipada más la factura del recibo no cobran dos veces."""
+    pods = [it.get("po_detail") for it in pinv.items if it.get("po_detail")]
+    ya = _facturado_por_po_detail(pods, excepto=pinv.name)
+    qty_po = dict(frappe.get_all("Purchase Order Item", filters={"name": ["in", pods or [""]]},
+                                 fields=["name", "qty"], as_list=True))
+    usado = {}
+    quedan = []
+    for it in pinv.items:
+        pod = it.get("po_detail")
+        if pod and pod in qty_po:
+            libre = flt(qty_po[pod]) - ya.get(pod, 0) - usado.get(pod, 0)
+            if libre <= 1e-6:
+                continue
+            if flt(it.qty) > libre + 1e-6:
+                it.qty = libre
+                if it.get("received_qty") is not None:
+                    it.received_qty = libre
+            usado[pod] = usado.get(pod, 0) + flt(it.qty)
+        quedan.append(it)
+    if not quedan:
+        frappe.throw(_("Ya está facturado todo lo de esta orden."))
+    pinv.set("items", quedan)
+    for i, it in enumerate(pinv.items, 1):
+        it.idx = i
+    pinv.run_method("calculate_taxes_and_totals")
+
+
+def facturacion_oc(po):
+    """Facturación de una OC de materia prima para el paso Factura del lote: facturas,
+    recibos sin facturar, lo que falta facturar (en UDM de la OC) y si ya está todo."""
+    items = frappe.get_all("Purchase Order Item", filters={"parent": po}, fields=["name", "qty", "received_qty"])
+    ya = _facturado_por_po_detail([i.name for i in items])
+    validado = {}
+    for r in frappe.db.sql("""select coalesce(pii.po_detail, pri.purchase_order_item), sum(pii.qty)
+            from `tabPurchase Invoice Item` pii left join `tabPurchase Receipt Item` pri on pri.name = pii.pr_detail
+            where pii.docstatus = 1 and coalesce(pii.po_detail, pri.purchase_order_item) in %s
+            group by 1""", (tuple(i.name for i in items) or ("",),)):
+        validado[r[0]] = flt(r[1])
+    por_facturar = sum(max(flt(i.qty) - ya.get(i.name, 0), 0) for i in items)
+    recibido_sin_facturar = sum(max(flt(i.received_qty) - ya.get(i.name, 0), 0) for i in items)
+    facturas = frappe.db.sql("""select distinct pi.name, pi.docstatus, pi.grand_total, pi.bill_no,
+            (select count(*) from `tabPurchase Invoice Item` x where x.parent = pi.name and ifnull(x.purchase_receipt, '') = '') > 0 as anticipada
+        from `tabPurchase Invoice` pi join `tabPurchase Invoice Item` pii on pii.parent = pi.name
+        left join `tabPurchase Receipt Item` pri on pri.name = pii.pr_detail
+        where pi.docstatus < 2 and (pii.purchase_order = %s or pri.purchase_order = %s)
+        order by pi.creation""", (po, po), as_dict=True)
+    recibos = []
+    if recibido_sin_facturar > 1e-6:
+        for r in _recibos_de("Purchase Receipt", "purchase_order", po):
+            if r["docstatus"] == 1 and flt(frappe.db.get_value("Purchase Receipt", r["name"], "per_billed")) < 99.99:
+                recibos.append(r)
+    completa = bool(facturas) and por_facturar <= 1e-6 and all(f.docstatus == 1 for f in facturas)
+    return {
+        "facturas": facturas,
+        "borrador": next((f.name for f in facturas if f.docstatus == 0), None),
+        "recibos_sin_facturar": recibos,
+        "por_facturar": round(por_facturar, 6),
+        "sin_recibir_por_facturar": round(max(por_facturar - recibido_sin_facturar, 0), 6),
+        "completa": completa,
+        "facturado_validado": round(sum(validado.values()), 6),
+    }
+
+
 def _factura_de_recepciones(prs):
     """La factura de compra (la más reciente, borrador o validada) que toma alguna de
     estas recepciones, o None. ``{"name", "docstatus"}``."""
@@ -3954,11 +4040,41 @@ def _estado_factura_sco(sco, po, cache_po):
 
 
 @frappe.whitelist()
-def crear_factura_compra(source_doctype: str, source_name: str) -> dict:
+def crear_factura_compra(source_doctype: str, source_name: str, modo: str = None) -> dict:
     """Crea una Factura de Compra (Purchase Invoice) en borrador desde un Recibo de compra
-    (materiales) o una OC de subcontratación (maquila)."""
+    (materiales) o una OC de subcontratación (maquila).
+
+    Materia prima, ``modo``:
+      - "todos" (por omisión): UNA factura con todos los recibos validados de la OC que
+        aún no se facturan (aunque todavía falte material por llegar).
+      - "recibo": la factura de ESE recibo solamente (el proveedor factura cada entrega).
+      - "anticipada": desde la OC (``source_doctype`` = Purchase Order), ANTES de recibir:
+        el proveedor manda el CFDI primero y el material después. No mueve inventario;
+        el recibo que llegue después se cruza con ella por la OC.
+    En los tres casos nunca se factura dos veces lo mismo: cada renglón se recorta a lo
+    que la OC todavía no tiene facturado (_recortar_a_no_facturado)."""
     requiere_vista("facturas")
     field = "purchase_receipt" if source_doctype == "Purchase Receipt" else "purchase_order"
+
+    # Factura ANTICIPADA de materia prima: desde la OC, antes del material.
+    if source_doctype == "Purchase Order" and modo == "anticipada":
+        if frappe.db.get_value("Purchase Order", source_name, "is_subcontracted"):
+            frappe.throw(_("La factura anticipada es para órdenes de materia prima."))
+        if frappe.db.get_value("Purchase Order", source_name, "docstatus") != 1:
+            frappe.throw(_("Valida la orden de compra primero."))
+        borrador = _borrador_factura_de_oc(source_name)
+        if borrador:
+            return {"name": borrador}
+        from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice as _po_a_pi
+
+        pinv = _po_a_pi(source_name)
+        pinv.update_stock = 0
+        _recortar_a_no_facturado(pinv)
+        pinv.flags.ignore_permissions = True
+        pinv.flags.ignore_mandatory = True
+        pinv.insert()
+        pinv.add_comment("Comment", _("Factura anticipada: se registra antes de recibir el material."))
+        return {"name": pinv.name, "docstatus": pinv.docstatus}
 
     # Recibo INTERNO (compra con otra razón social): su factura es la compra interna,
     # ligada a la factura de venta interna (api/compra_intercompania.py).
@@ -4004,25 +4120,27 @@ def crear_factura_compra(source_doctype: str, source_name: str) -> dict:
             recibos = [r["name"] for r in est["receipts"] if r["docstatus"] == 1]
             ya = frappe.db.get_value("Purchase Invoice Item", {"purchase_receipt": ["in", recibos or [""]],
                                                                "docstatus": ["<", 2]}, "parent")
-            # Se factura cuando llegó TODO lo de la orden (decisión de Yelke): con una
-            # entrega parcial no se crea la factura. Una que ya exista sí se abre.
-            if not est["recibido_completo"] and not ya:
-                frappe.throw(_("La orden {0} todavía tiene {1} por recibir. La factura se registra cuando llegue todo.")
-                             .format(po, frappe.format(est["pendiente_recibir"], {"fieldtype": "Float"})))
-            borrador = frappe.db.get_value(
-                "Purchase Invoice Item", {"purchase_receipt": ["in", recibos or [""]], "docstatus": 0}, "parent")
+            # Ya no se espera a que llegue todo (2026-12-09): se puede facturar cada
+            # entrega o juntar las que haya. Un borrador abierto de la OC se reutiliza.
+            borrador = _borrador_factura_de_oc(po)
             if borrador:
                 return {"name": borrador}
             sin_facturar = [r for r in recibos if flt(frappe.db.get_value("Purchase Receipt", r, "per_billed")) < 100]
+            if modo == "recibo":
+                sin_facturar = [r for r in sin_facturar if r == source_name]
             if sin_facturar:
                 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice as _pr_a_pi
                 pinv = None
                 for r in sin_facturar:
                     pinv = _pr_a_pi(r, target_doc=pinv)
+                _recortar_a_no_facturado(pinv)
                 pinv.flags.ignore_permissions = True
                 pinv.flags.ignore_mandatory = True
                 pinv.insert()
                 return {"name": pinv.name, "docstatus": pinv.docstatus}
+            if ya:
+                return {"name": ya}
+            frappe.throw(_("No hay recibos de esta orden pendientes de facturar."))
 
     existing = frappe.db.get_value("Purchase Invoice Item", {field: source_name, "docstatus": ["<", 2]}, "parent")
     if existing:
@@ -8069,7 +8187,11 @@ def get_lotes_produccion(plan: str) -> dict:
         # estado_recibos_oc): receipt_validated = recibido COMPLETO.
         p.update(estado_recibos_oc(p["name"]))
         # Factura de compra de lo recibido (borrador o validada).
-        p["factura"] = _factura_de_recepciones({r["name"] for r in p["receipts"]})
+        # Facturación (api: crear_factura_compra, modo todos / recibo / anticipada).
+        p["facturacion"] = facturacion_oc(p["name"])
+        _fb = p["facturacion"]
+        _f = next((f for f in _fb["facturas"] if f.docstatus == 0), None) or (_fb["facturas"][-1] if _fb["facturas"] else None)
+        p["factura"] = {"name": _f.name, "docstatus": 1 if (_f.docstatus == 1 and _fb["completa"]) else 0} if _f else None
         # Comprada con otra razón social: sus pasos internos (remisión y recibo interno).
         p["interno"] = estado_interno_oc(p["name"])
     material_pos_by_lote = {}
