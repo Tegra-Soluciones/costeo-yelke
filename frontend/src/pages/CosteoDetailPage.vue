@@ -3022,6 +3022,7 @@
                   v-model="repartoEntrega" :costeo="docName" :sales-order="activeSOName || ''"
                   :productos="productosPorEntregar" :direcciones="entregaDir.direcciones"
                   :por-defecto="entregaDir.default || ''" :cliente="entregaDir.customer || ''"
+                  :tallas="tallasEntrega"
                   @direcciones="(d) => (entregaDir.direcciones = d)"
                 />
 
@@ -9339,10 +9340,24 @@ const repartoMalo = computed(() => {
   for (const p of productosPorEntregar.value) {
     const suma = r.reduce((s, x) => s + (x.items.find((i) => i.item_code === p.item_code)?.qty || 0), 0);
     if (suma > p.pendiente + 0.001) return "Repartiste más de lo que el lote tiene por entregar.";
+    for (const t of tallasEntrega.value[p.item_code] || []) {
+      const st = r.reduce((s, x) => s + (Number(x.items.find((i) => i.item_code === p.item_code)?.tallas?.[t.clave]) || 0), 0);
+      if (st > t.pendiente + 0.001) return `${t.genero ? t.genero + " " : ""}${t.etiqueta}: repartiste ${st} y la orden de venta pide ${t.pendiente}.`;
+    }
   }
   return "";
 });
+// Desglose por talla de lo que el lote tiene por entregar (api/tallas_entrega.py).
+const tallasEntrega = ref({});
+async function cargarTallasEntrega() {
+  try {
+    const r = await call("costeo_yelke.api.tallas_entrega.get_tallas_entrega", {
+      costeo: docName.value, lote_ref: loteActivo.value?.lote_ref, sales_order: activeSOName.value || null });
+    tallasEntrega.value = r.productos || {};
+  } catch { tallasEntrega.value = {}; }
+}
 async function cargarDireccionesEntrega() {
+  cargarTallasEntrega();
   try {
     Object.assign(entregaDir, await call("costeo_yelke.api.costeo_api.get_direcciones_entrega", {
       costeo: docName.value, sales_order: activeSOName.value || null }));
@@ -9361,6 +9376,7 @@ async function crearRemisionesLote(lote_ref) {
     await loadRelated();
     // Sin recargar los lotes, `entrega.pendiente` se quedaba con el valor viejo.
     await loadLotesProduccion();
+    cargarTallasEntrega();
     const n = r.remisiones.length;
     if (n === 1) await abrirPanelRemision(r.remisiones[0], `${lote_ref} · Remisión`);
     showToast(n > 1 ? `${n} remisiones creadas (borrador) — abre cada una para revisar flete y validarla`

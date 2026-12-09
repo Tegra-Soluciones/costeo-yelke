@@ -3064,12 +3064,22 @@ def crear_remisiones_lote(costeo: str, lote_ref: str, repartos, sales_order: str
         pend = flt((entrega["productos"].get(item) or {}).get("pendiente"))
         if qty > pend + 0.001:
             frappe.throw(_("{0}: repartiste {1} y el lote solo tiene {2} por entregar.").format(item, qty, pend))
+    # Desglose por talla (api/tallas_entrega.py): candado por talla contra la OV del lote.
+    from costeo_yelke.api.tallas_entrega import catalogo_tallas, guardar_desglose_remision, validar_tallas_repartos
+
+    con_tallas = any(i.get("tallas") for r in repartos for i in r.get("items") or [])
+    if con_tallas:
+        validar_tallas_repartos(costeo, lote_ref, sales_order, repartos)
+        catalogo = catalogo_tallas(costeo, lote_ref, sales_order
+                                   or frappe.db.get_value("Sales Order", {"costeo": costeo, "docstatus": 1}, "name"))
     creadas = []
     try:
         for r in repartos:
             items = [{"item_code": i["item_code"], "qty": flt(i["qty"])} for i in r["items"] if flt(i.get("qty")) > 0]
             res = crear_remision(costeo, shipping_address_name=r["shipping_address_name"], items=items,
                                  sales_order=sales_order, lote_ref=lote_ref)
+            if con_tallas:
+                guardar_desglose_remision(res["name"], r["items"], catalogo)
             creadas.append(res["name"])
     except Exception:
         frappe.db.rollback()
