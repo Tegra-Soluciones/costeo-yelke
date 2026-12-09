@@ -1910,11 +1910,6 @@
             <button data-nav type="button" class="p-btn-secondary h-8" @click="abrirOcDelTaller">Orden de compra</button>
             <button data-nav type="button" class="p-btn-secondary h-8" @click="abrirOmDelTaller">Orden de manufactura</button>
           </div>
-          <!-- Filtro de producto: solo si el lote trae más de uno con cantidad. -->
-          <Segmentado
-            v-else-if="pVista === 'lote' && pPasoLote !== 'entrega' && filtroProductoOpciones.length > 2"
-            v-model="filtroProducto" :opciones="filtroProductoOpciones"
-          />
         </template>
 
         <!-- ═══════════ TABLERO ═══════════ -->
@@ -5513,9 +5508,14 @@ const pEncabezado = computed(() => {
       }
       return loteActivo.value
         ? { eyebrow: "Producción · Lotes", titulo: loteActivoRef.value,
-            meta: [loteActivo.value.schedule_date ? loteActivo.value.schedule_date.slice(0, 10) : "",
-                   (loteActivo.value.productos || []).map((x) => `${x.item_name} ${Number(x.qty).toLocaleString("es-MX")}`).join(" · ")]
-              .filter(Boolean).join(" · "),
+            // Corto: fecha y prendas. El desglose por producto ya sale en cada paso.
+            meta: (() => {
+              const prods = (loteActivo.value.productos || []).filter((x) => Number(x.qty) > 0);
+              const total = prods.reduce((a, x) => a + Number(x.qty || 0), 0);
+              return [loteActivo.value.schedule_date ? loteActivo.value.schedule_date.slice(0, 10) : "",
+                      total ? `${total.toLocaleString("es-MX")} prendas` : "",
+                      prods.length > 1 ? `${prods.length} productos` : ""].filter(Boolean).join(" · ");
+            })(),
             ayuda: ayudaPasoLote(pPasoLote.value) }
         : { eyebrow: "Producción · Lotes", titulo: "Lotes" };
     case "envios":
@@ -5531,19 +5531,19 @@ const pEncabezado = computed(() => {
   }
 });
 const AYUDA_PASO_LOTE = {
-  materia: "Compra lo de este lote. Cada proveedor avanza igual: orden de compra → recibo → factura.",
-  talleres: "Toca las piezas por encargar y crea sus órdenes; toca una pieza ya encargada para enviarle material al taller, recibir y facturar.",
-  entrega: "Lo que este lote ya produjo y lo que falta remisionar.",
+  materia: "Orden de compra → recibo → factura.",
+  talleres: "Toca una pieza para encargarla, enviar material y recibir.",
+  entrega: "Lo producido y lo que falta remisionar.",
 };
 /** Un costeo SIN piezas declaradas no tiene matriz: se ve un carril por producto,
  *  así que el texto de ayuda del paso Flujo no puede hablar de columnas ni piezas. */
 const loteTienePiezas = computed(() => !!(loteActivo.value?.ramas || []).length);
 function ayudaPasoLote(paso) {
   if (paso === "talleres" && pTallerAbierto.value) {
-    return "Encargo → envío de material → recibo → factura. Arriba, las piezas que lleva este taller.";
+    return "Encargo → envío → recibo → factura.";
   }
   if (paso === "talleres" && !loteTienePiezas.value) {
-    return "El recorrido de la prenda por sus talleres (las tallas extra van igual). Clic en un taller para abrirlo.";
+    return "Clic en un taller para abrirlo.";
   }
   return AYUDA_PASO_LOTE[paso] || "";
 }
