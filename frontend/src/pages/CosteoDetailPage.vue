@@ -3377,9 +3377,10 @@
             @abrir="(n) => loadRecibo(n)"
           />
           <!-- Llegó más de 5 % sobre la OC: lo de más entró como rechazado (reclamación). -->
-          <div v-if="reciboPr?.reclamacion_proveedor" class="mb-3 rounded-lg bg-red-50 ring-1 ring-red-200 px-3 py-2.5 text-[12.5px] text-red-900">
-            <p class="font-semibold">Reclamación al proveedor · llegó más de 5 % de lo pedido</p>
-            <p class="mt-0.5 whitespace-pre-line">{{ reciboPr.reclamacion_proveedor }}</p>
+          <div v-if="Number(reciboPr?.docstatus) === 1 ? reciboPr?.reclamacion_proveedor : reclamoReciboVivo.length" class="mb-3 rounded-lg bg-red-50 ring-1 ring-red-200 px-3 py-2.5 text-[12.5px] text-red-900">
+            <p class="font-semibold">{{ Number(reciboPr.docstatus) === 1 ? "Reclamación al proveedor · llegó más de 5 % de lo pedido" : "Aviso · pasa del 5 % de lo pedido (todavía no se registra)" }}</p>
+            <p v-if="Number(reciboPr.docstatus) === 1" class="mt-0.5 whitespace-pre-line">{{ reciboPr.reclamacion_proveedor }}</p>
+              <p v-else v-for="(r, i) in reclamoReciboVivo" :key="i" class="mt-0.5">{{ r }}</p>
             <p v-if="(reciboPr.devoluciones || []).length" class="mt-1 text-red-800">Devuelto al proveedor: {{ reciboPr.devoluciones.map((d) => d.name).join(", ") }}</p>
             <p v-else-if="Number(reciboPr.docstatus) !== 1" class="mt-1 text-red-800">Se acepta hasta el 5 %; lo demás queda en «Devoluciones a proveedor» al validar.</p>
             <button v-else data-libre type="button" class="p-btn-secondary h-8 text-[12.5px] mt-2" :disabled="advancing" @click="devolverRechazado">Devolver al proveedor</button>
@@ -9418,6 +9419,18 @@ async function crearFacturaModo(modo, source_doctype, source_name) {
 async function abrirFacturaDeOc(name) {
   await loadPinv(name);
 }
+/** Recibo en borrador: aviso EN VIVO de lo capturado de más sobre la OC (+5 %). Se
+ *  actualiza al escribir; solo al validar se registra el rechazado. */
+const reclamoReciboVivo = computed(() => {
+  if (!reciboPr.value || Number(reciboPr.value.docstatus) !== 0) return [];
+  const fmt = (n) => Number(n || 0).toLocaleString("es-MX", { maximumFractionDigits: 3 });
+  return (reciboItems.value || []).filter((it) => it.tope_stock != null).map((it) => {
+    const sobra = (Number(it.qty) || 0) * (Number(it.conversion_factor) || 1) - Number(it.tope_stock);
+    return sobra > 1e-6
+      ? `${it.item_name || it.item_code}: ${fmt(sobra)} ${it.stock_uom || it.uom} más del ${it.tolerancia_pct} % permitido (la OC pide ${fmt(it.po_stock)}). Al validar se aceptan hasta ${fmt(it.tope_stock)} y lo demás queda como rechazado para devolver.`
+      : null;
+  }).filter(Boolean);
+});
 async function devolverRechazado() {
   const pr = reciboPr.value;
   if (!pr) return;

@@ -206,6 +206,12 @@
                 <template v-else-if="excedenteDe(it).extra > 0">+{{ fmtN(excedenteDe(it).extra) }} {{ it.stock_uom }} · +{{ excedenteDe(it).pct }} %</template>
                 <template v-else>propuesto {{ fmtN(it.stock_qty_propuesta / (Number(it.conversion_factor) || 1)) }}</template>
               </span>
+              <!-- Recibo en borrador: aviso EN VIVO si pasa del 5 % sobre la OC (al validar,
+                   lo de más queda como rechazado; mientras tanto no se registra nada). -->
+              <span v-if="sobraRecibo(it) > 0" class="block text-right text-[11px] leading-tight mt-0.5 text-red-600 font-medium whitespace-nowrap"
+                    :title="`La OC pide ${fmtN(it.po_stock)} ${it.stock_uom || it.uom}; se aceptan hasta ${fmtN(it.tope_stock)} (+${it.tolerancia_pct} %).`">
+                +{{ fmtN(sobraRecibo(it)) }} sobre el {{ it.tolerancia_pct }} %
+              </span>
             </td>
             <td class="py-1.5 pr-2">
               <LinkInput
@@ -479,6 +485,13 @@ function excedenteDe(it) {
   const extra = pedido - prop;
   return { extra: extra > 1e-6 ? extra : 0, pct: Math.round((extra / prop) * 1000) / 10, tope, pasa: pedido > tope + 1e-6 };
 }
+/** Recibo en borrador: lo capturado de más sobre el tope de la OC (+5 %), en stock. */
+function sobraRecibo(it) {
+  if (props.doc?.doctype !== "Purchase Receipt" || isValidated.value || it.tope_stock == null) return 0;
+  const sobra = (Number(it.qty) || 0) * (Number(it.conversion_factor) || 1) - Number(it.tope_stock);
+  return sobra > 1e-6 ? sobra : 0;
+}
+defineExpose({ sobraRecibo });
 const hayExcedente = computed(() => (props.items || []).some((it) => (excedenteDe(it)?.extra || 0) > 0));
 const fmtN = (n) => Number(n || 0).toLocaleString("es-MX", { maximumFractionDigits: 3 });
 const colsTabla = computed(() => 3 + (hasRate.value ? 1 : 0) + (props.conImportes ? 1 : 0) + (props.showWarehouse && !props.conImportes ? 1 : 0));

@@ -3916,6 +3916,23 @@ def _maquila_pendiente_de_facturar(po):
     ), 2)
 
 
+def _tope_recibo_renglon(doc, it):
+    poi = it.get("purchase_order_item")
+    if not poi or doc.get("is_return"):
+        return {}
+    from costeo_yelke.api.contabilidad import TOLERANCIA_RECEPCION_PCT
+
+    pedido = flt(frappe.db.get_value("Purchase Order Item", poi, "stock_qty"))
+    if pedido <= 0:
+        return {}
+    otras = flt(frappe.db.sql("""select sum(stock_qty) from `tabPurchase Receipt Item`
+        where purchase_order_item=%s and docstatus=1 and parent!=%s
+          and ifnull(return_qty_from_rejected_warehouse, 0) = 0""", (poi, doc.name))[0][0])
+    return {"po_stock": pedido, "po_recibido_otros": otras,
+            "tope_stock": max(pedido * (1 + TOLERANCIA_RECEPCION_PCT / 100.0) - otras, 0.0),
+            "tolerancia_pct": TOLERANCIA_RECEPCION_PCT}
+
+
 def _borrador_factura_de_oc(po):
     """Factura de compra en borrador de una OC de materia prima (por recibo o anticipada)."""
     r = frappe.db.sql("""select pii.parent from `tabPurchase Invoice Item` pii
@@ -11807,6 +11824,9 @@ def get_documento_compra(doctype: str, name: str) -> dict:
             "stock_qty_propuesta": flt(it.get("stock_qty_propuesta")),
             "stock_uom": it.get("stock_uom") or "",
             "paquete": bool(doctype == "Purchase Order" and _es_compra_por_paquete(it.item_code, it.uom)),
+            # Recibo: cuánto se puede aceptar todavía de este renglón de la OC (±5 %,
+            # contabilidad.validar_recepcion_contra_oc), para avisar EN VIVO en borrador.
+            **(_tope_recibo_renglon(doc, it) if doctype == "Purchase Receipt" else {}),
         })
 
     return {
