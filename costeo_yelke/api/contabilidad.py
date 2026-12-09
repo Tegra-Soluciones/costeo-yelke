@@ -324,10 +324,18 @@ def cerrar_produccion_si_completa(costeo):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def validar_recepcion_contra_oc(doc, method=None):
-    """doc_events: Purchase Receipt validate. Lo recibido (otras recepciones + esta) no
-    puede pasar de lo pedido en la OC más una tolerancia chica -- solo para OC del
-    flujo de costeo. Las recepciones de servicio que nacen de un recibo de taller ya
-    vienen exactas del mapeo nativo."""
+    """doc_events: Purchase Receipt validate. Tolerancia de ±5 % contra la OC (solo OC
+    del flujo de costeo):
+
+    - Hasta 5 % de MÁS se acepta (el candado nativo se omite en
+      overrides/purchase_receipt_tolerancia.py).
+    - Lo que pase de 5 % NO se rechaza el recibo entero: se acepta hasta el 5 % y el
+      resto entra como RECHAZADO al almacén «Devoluciones a proveedor», y queda la
+      reclamación anotada en ``reclamacion_proveedor`` para devolverlo
+      (api/tolerancia_recibo.devolver_rechazado).
+    - Hasta 5 % de MENOS da la orden por recibida completa (costeo_api.estado_recibos_oc).
+
+    Las recepciones de servicio que nacen de un recibo de taller ya vienen exactas."""
     if doc.get("is_return") or doc.get("subcontracting_receipt"):
         return
     if not frappe.db.has_column("Purchase Order", "costeo"):
@@ -336,6 +344,7 @@ def validar_recepcion_contra_oc(doc, method=None):
     for it in doc.items:
         if it.get("purchase_order_item") and it.get("purchase_order"):
             por_fila.setdefault(it.purchase_order_item, []).append(it)
+    reclamos = []
     for po_item, filas in por_fila.items():
         po = filas[0].purchase_order
         if not frappe.db.get_value("Purchase Order", po, "costeo"):
@@ -343,14 +352,50 @@ def validar_recepcion_contra_oc(doc, method=None):
         pedido = flt(frappe.db.get_value("Purchase Order Item", po_item, "stock_qty"))
         otras = flt(frappe.db.sql(
             """select sum(stock_qty) from `tabPurchase Receipt Item`
-               where purchase_order_item=%s and docstatus=1 and parent!=%s""",
+               where purchase_order_item=%s and docstatus=1 and parent!=%s
+                 and ifnull(return_qty_from_rejected_warehouse, 0) = 0""",
             (po_item, doc.name or ""),
         )[0][0])
-        esta = sum(flt(f.stock_qty or (flt(f.qty) * flt(f.conversion_factor or 1))) for f in filas)
         limite = pedido * (1 + TOLERANCIA_RECEPCION_PCT / 100.0)
-        if otras + esta > limite + 0.0001:
-            frappe.throw(_("{0}: se recibirían {1} pero la OC {2} pide {3} (tolerancia {4}%).").format(
-                filas[0].item_code, round(otras + esta, 3), po, round(pedido, 3), TOLERANCIA_RECEPCION_PCT))
+        libre = max(limite - otras, 0.0)
+        for f in filas:
+            cf = flt(f.conversion_factor) or 1.0
+            acepta = flt(f.qty) * cf
+            if acepta <= libre + 0.0001:
+                libre -= acepta
+                continue
+            sobra = acepta - libre
+            nueva = flt(libre / cf, f.precision("qty"))
+            exceso = flt(f.qty) - nueva
+            f.qty = nueva
+            f.rejected_qty = flt(f.rejected_qty) + exceso
+            f.received_qty = flt(f.qty) + flt(f.rejected_qty)
+            f.stock_qty = flt(f.qty) * cf
+            f.rejected_warehouse = f.rejected_warehouse or _almacen_devoluciones(doc.company)
+            libre = 0.0
+            reclamos.append(_("{0}: llegaron {1} {2} de más sobre el {3} % permitido (OC {4} pide {5}); se registran como rechazados para devolver.").format(
+                f.item_name or f.item_code, round(sobra, 3), f.stock_uom, TOLERANCIA_RECEPCION_PCT, po, round(pedido, 3)))
+    if doc.meta.has_field("reclamacion_proveedor"):
+        # Al validar ya viene recortado (sin excedente nuevo): la nota se conserva
+        # mientras el recibo tenga rechazado.
+        if reclamos:
+            doc.reclamacion_proveedor = "\n".join(reclamos)
+        elif not any(flt(i.rejected_qty) > 0 for i in doc.items):
+            doc.reclamacion_proveedor = None
+    if reclamos:
+        doc.rejected_warehouse = doc.rejected_warehouse or _almacen_devoluciones(doc.company)
+        doc.calculate_taxes_and_totals()
+
+
+def _almacen_devoluciones(company):
+    """Almacén de lo rechazado al recibir (excedente de más de 5 %), por compañía."""
+    abbr = frappe.get_cached_value("Company", company, "abbr")
+    nombre = f"Devoluciones a proveedor - {abbr}"
+    if not frappe.db.exists("Warehouse", nombre):
+        padre = frappe.db.get_value("Warehouse", {"company": company, "is_group": 1}, "name")
+        frappe.get_doc({"doctype": "Warehouse", "warehouse_name": "Devoluciones a proveedor",
+                        "company": company, "parent_warehouse": padre}).insert(ignore_permissions=True)
+    return nombre
 
 
 # ─────────────────────────────────────────────────────────────────────────────

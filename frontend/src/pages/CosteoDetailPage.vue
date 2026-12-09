@@ -3376,6 +3376,14 @@
             :completo="grpPanelProv.po.recibido_completo" :pendiente="grpPanelProv.po.pendiente_recibir"
             @abrir="(n) => loadRecibo(n)"
           />
+          <!-- Llegó más de 5 % sobre la OC: lo de más entró como rechazado (reclamación). -->
+          <div v-if="reciboPr?.reclamacion_proveedor" class="mb-3 rounded-lg bg-red-50 ring-1 ring-red-200 px-3 py-2.5 text-[12.5px] text-red-900">
+            <p class="font-semibold">Reclamación al proveedor · llegó más de 5 % de lo pedido</p>
+            <p class="mt-0.5 whitespace-pre-line">{{ reciboPr.reclamacion_proveedor }}</p>
+            <p v-if="(reciboPr.devoluciones || []).length" class="mt-1 text-red-800">Devuelto al proveedor: {{ reciboPr.devoluciones.map((d) => d.name).join(", ") }}</p>
+            <p v-else-if="Number(reciboPr.docstatus) !== 1" class="mt-1 text-red-800">Se acepta hasta el 5 %; lo demás queda en «Devoluciones a proveedor» al validar.</p>
+            <button v-else data-libre type="button" class="p-btn-secondary h-8 text-[12.5px] mt-2" :disabled="advancing" @click="devolverRechazado">Devolver al proveedor</button>
+          </div>
           <PurchaseDocPanel
             v-if="reciboPr" sin-acciones
             :doc="reciboPr" :items="reciboItems" :form="reciboForm"
@@ -9409,6 +9417,17 @@ async function crearFacturaModo(modo, source_doctype, source_name) {
 }
 async function abrirFacturaDeOc(name) {
   await loadPinv(name);
+}
+async function devolverRechazado() {
+  const pr = reciboPr.value;
+  if (!pr) return;
+  advancing.value = true;
+  try {
+    const r = await call("costeo_yelke.api.tolerancia_recibo.devolver_rechazado", { purchase_receipt: pr.name });
+    await irPasoProveedor("recibo");
+    showToast(`Devolución al proveedor registrada: ${r.name}`);
+  } catch (e) { showToast(e.message || "No se pudo registrar la devolución", "error"); }
+  finally { advancing.value = false; }
 }
 async function crearFacturaInline() {
   await generarFacturaCompra();

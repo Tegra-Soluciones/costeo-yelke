@@ -3944,9 +3944,27 @@ def _recortar_a_no_facturado(pinv):
     ya = _facturado_por_po_detail(pods, excepto=pinv.name)
     qty_po = dict(frappe.get_all("Purchase Order Item", filters={"name": ["in", pods or [""]]},
                                  fields=["name", "qty"], as_list=True))
+    # Lo aceptado en los recibos puede pasar de la OC hasta 5 %: ese es el tope.
+    for r in frappe.db.sql("""select purchase_order_item, sum(qty) from `tabPurchase Receipt Item`
+            where docstatus = 1 and purchase_order_item in %s
+              and ifnull(return_qty_from_rejected_warehouse, 0) = 0 group by 1""", (tuple(pods) or ("",),)):
+        qty_po[r[0]] = max(flt(qty_po.get(r[0])), flt(r[1]))
     usado = {}
     quedan = []
     for it in pinv.items:
+        # De un recibo se factura solo lo ACEPTADO (lo rechazado se devuelve).
+        if it.get("pr_detail"):
+            acept = flt(frappe.db.get_value("Purchase Receipt Item", it.pr_detail, "qty"))
+            ya_pr = flt(frappe.db.sql("""select sum(qty) from `tabPurchase Invoice Item`
+                where pr_detail = %s and docstatus < 2 and parent != %s""", (it.pr_detail, pinv.name or ""))[0][0])
+            # Exactamente lo aceptado que falta facturar: ERPNext resta la devolución
+            # del RECHAZADO como si fuera de lo aceptado, y facturaba de menos.
+            if abs(flt(it.qty) - (acept - ya_pr)) > 1e-6:
+                it.qty = max(acept - ya_pr, 0)
+                if it.get("received_qty") is not None:
+                    it.received_qty = it.qty
+            if it.qty <= 1e-6:
+                continue
         pod = it.get("po_detail")
         if pod and pod in qty_po:
             libre = flt(qty_po[pod]) - ya.get(pod, 0) - usado.get(pod, 0)
@@ -3977,8 +3995,21 @@ def facturacion_oc(po):
             where pii.docstatus = 1 and coalesce(pii.po_detail, pri.purchase_order_item) in %s
             group by 1""", (tuple(i.name for i in items) or ("",),)):
         validado[r[0]] = flt(r[1])
-    por_facturar = sum(max(flt(i.qty) - ya.get(i.name, 0), 0) for i in items)
-    recibido_sin_facturar = sum(max(flt(i.received_qty) - ya.get(i.name, 0), 0) for i in items)
+    from costeo_yelke.api.contabilidad import TOLERANCIA_RECEPCION_PCT
+
+    aceptado = {r[0]: flt(r[1]) for r in frappe.db.sql("""select purchase_order_item, sum(qty)
+        from `tabPurchase Receipt Item` where docstatus = 1 and purchase_order_item in %s
+          and ifnull(return_qty_from_rejected_warehouse, 0) = 0 group by 1""",
+        (tuple(i.name for i in items) or ("",),))}
+
+    def objetivo(i):
+        # Se factura lo ACEPTADO cuando ya llegó dentro de la tolerancia (±5 %); si
+        # todavía falta material, lo de la OC.
+        rec = aceptado.get(i.name, 0)
+        return rec if rec >= flt(i.qty) * (1 - TOLERANCIA_RECEPCION_PCT / 100.0) - 1e-6 else max(flt(i.qty), rec)
+
+    por_facturar = sum(max(objetivo(i) - ya.get(i.name, 0), 0) for i in items)
+    recibido_sin_facturar = sum(max(aceptado.get(i.name, 0) - ya.get(i.name, 0), 0) for i in items)
     facturas = frappe.db.sql("""select distinct pi.name, pi.docstatus, pi.grand_total, pi.bill_no,
             (select count(*) from `tabPurchase Invoice Item` x where x.parent = pi.name and ifnull(x.purchase_receipt, '') = '') > 0 as anticipada
         from `tabPurchase Invoice` pi join `tabPurchase Invoice Item` pii on pii.parent = pi.name
@@ -7626,7 +7657,14 @@ def _estado_recibos(recibos, pendiente):
 
 def estado_recibos_oc(po):
     items = frappe.get_all("Purchase Order Item", filters={"parent": po}, fields=["qty", "received_qty"])
-    return _estado_recibos(_recibos_de("Purchase Receipt", "purchase_order", po), _pendiente_por_recibir(items))
+    # Tolerancia de ±5 % al recibir (contabilidad.validar_recepcion_contra_oc): un
+    # renglón al que le falta 5 % o menos ya cuenta como recibido completo.
+    from costeo_yelke.api.contabilidad import TOLERANCIA_RECEPCION_PCT
+
+    hay_recibo = any(flt(i.received_qty) > 0 for i in items)
+    pendiente = sum(max(flt(i.qty) - flt(i.received_qty), 0) for i in items
+                    if not (hay_recibo and flt(i.received_qty) >= flt(i.qty) * (1 - TOLERANCIA_RECEPCION_PCT / 100.0) - 1e-6))
+    return _estado_recibos(_recibos_de("Purchase Receipt", "purchase_order", po), pendiente)
 
 
 def estado_recibos_sco(sco):
@@ -11838,6 +11876,10 @@ def get_documento_compra(doctype: str, name: str) -> dict:
         "consumo": _consumo_doc(doc),
         # «Compra con» (api/compra_intercompania.py): compañía con la que se emite la OC.
         "compra_con": _compra_con_doc(doc),
+        # Recibo con excedente de más de 5 % (contabilidad.validar_recepcion_contra_oc).
+        "reclamacion_proveedor": doc.get("reclamacion_proveedor") or "" if doctype == "Purchase Receipt" else "",
+        "devoluciones": (__import__("costeo_yelke.api.tolerancia_recibo", fromlist=["x"]).devoluciones_de(doc.name)
+                         if doctype == "Purchase Receipt" and doc.docstatus == 1 else []),
         "is_subcontracted": cint(doc.get("is_subcontracted")),
         "excedente_material": doc.get("excedente_material") or "",
         "enviar_a_taller": doc.get("enviar_a_taller") or "",
